@@ -9,6 +9,10 @@ on:
       - 'arybot/cola_local.py'
       - 'tests/test_dispositivos_monitor_20261127.py'
       - 'monitor_web/**'
+      - 'monitor_astro/**'
+      - 'monitor_bitacora.py'
+      - 'arybot/auditoria*.py'
+      - 'tests/test_monitor_bitacora.py'
       - 'tests/test_monitor_ary_web.py'
       - '.github/workflows/monitor-web-tests.yml'
   workflow_dispatch:
@@ -28,3 +32,15 @@ jobs:
           python -m unittest discover -s tests -p test_dispositivos_monitor_20261127.py -v
       - name: Validar JavaScript
         run: node --check monitor_web/monitor.js
+      - name: Bitácoras y privacidad
+        run: python -m unittest discover -s tests -p test_monitor_bitacora.py -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Compilar Astro y validar vistas
+        working-directory: monitor_astro
+        env:
+          ASTRO_TELEMETRY_DISABLED: '1'
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
