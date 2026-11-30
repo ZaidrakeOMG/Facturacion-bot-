@@ -124,26 +124,18 @@
   });
 
   function drawDonut(stats) {
-    const ids = [
-      ["si", "donut-si"], ["no", "donut-no"],
-      ["pendiente", "donut-pend"], ["revision", "donut-revision"]
-    ];
-    const total = ids.reduce((s, [key]) => s + numero(stats[key]), 0);
-    set("donut-total", fmt(total));
-    set("legend-si", fmt(stats.si)); set("legend-no", fmt(stats.no));
-    set("legend-pend", fmt(stats.pendiente)); set("legend-revision", fmt(stats.revision));
-    let offset = 0;
-    for (const [key, id] of ids) {
-      const arc = $(id);
-      const fraction = total ? numero(stats[key]) / total * 100 : 0;
-      arc.setAttribute("stroke-dasharray", fraction.toFixed(4) + " " + (100 - fraction).toFixed(4));
-      arc.setAttribute("stroke-dashoffset", (-offset).toFixed(4));
-      offset += fraction;
+    const ids=[["si","donut-si","Con factura"],["no","donut-no","No completadas"],["pendiente","donut-pend","Pendientes"],["revision","donut-revision","Sin confirmar"]];
+    const total=ids.reduce((s,[key])=>s+numero(stats[key]),0);
+    const rate=total?numero(stats.si)/total*100:0;
+    set("outcome-percent",total?rate.toLocaleString("es-MX",{maximumFractionDigits:1})+"%":"—");
+    set("outcome-caption",total?fmt(stats.si)+" de "+fmt(total)+" solicitudes":"Todavía no hay solicitudes");
+    set("donut-total",fmt(total));
+    set("legend-si",fmt(stats.si));set("legend-no",fmt(stats.no));set("legend-pend",fmt(stats.pendiente));set("legend-revision",fmt(stats.revision));
+    for(const [key,id,label] of ids){
+      const el=$(id);const percent=total?numero(stats[key])/total*100:0;
+      el.style.width=percent+"%";el.title=label+": "+fmt(stats[key]);
     }
-    $("donut-access").setAttribute("aria-label",
-      "Facturas: " + fmt(stats.si) + " con factura, " + fmt(stats.no) +
-      " no completadas, " + fmt(stats.pendiente) + " pendientes y " +
-      fmt(stats.revision) + " sin confirmar.");
+    $("donut-access").setAttribute("aria-label",ids.map(([key,,label])=>label+": "+fmt(stats[key])).join(", "));
   }
 
   function svgElement(name, attrs={}, contents="") {
@@ -153,49 +145,37 @@
     return el;
   }
   function drawTrend(days) {
-    const svg = $("grafica-tendencia");
-    svg.replaceChildren();
-    const data = Array.isArray(days) ? days.slice(-7) : [];
-    if (!data.length) {
-      svg.appendChild(svgElement("text", {x:310, y:95, "text-anchor":"middle", class:"chart-empty"}, "Sin datos"));
-      return;
+    const svg=$("grafica-tendencia");svg.replaceChildren();
+    const data=Array.isArray(days)?days.slice(-7):[];
+    if(!data.length){svg.appendChild(svgElement("text",{x:310,y:95,"text-anchor":"middle",class:"chart-empty"},"Sin datos en este periodo"));return;}
+    const top=17,bottom=161,left=40,right=610;
+    const largest=Math.max(1,...data.map(d=>Math.max(numero(d.si),numero(d.no))));
+    const step=Math.max(1,Math.ceil(largest/4)),max=step*Math.min(4,Math.ceil(largest/step));
+    for(let value=0;value<=max;value+=step){
+      const y=bottom-(bottom-top)*value/max;
+      svg.appendChild(svgElement("line",{x1:left,x2:right,y1:y,y2:y,class:"chart-grid"}));
+      svg.appendChild(svgElement("text",{x:left-8,y:y+4,"text-anchor":"end",class:"chart-tick"},fmt(value)));
     }
-    const top = 16, bottom = 159, left = 42, right = 601, max = Math.max(
-      1, ...data.map(d => Math.max(numero(d.si),numero(d.no)))
-    );
-    const defs = svgElement("defs");
-    const grad = svgElement("linearGradient", {id:"chart-fill",x1:"0",x2:"0",y1:"0",y2:"1"});
-    grad.appendChild(svgElement("stop",{offset:"0%","stop-color":"#3fd2a4","stop-opacity":".23"}));
-    grad.appendChild(svgElement("stop",{offset:"100%","stop-color":"#3fd2a4","stop-opacity":"0"}));
-    defs.appendChild(grad);svg.appendChild(defs);
-    for (let i=0;i<4;i++) {
-      const y=top + (bottom-top)*i/3;
-      svg.appendChild(svgElement("line",{x1:left,y1:y,x2:right,y2:y,class:"chart-grid"}));
-      svg.appendChild(svgElement("text",{x:30,y:y+4,"text-anchor":"end",class:"chart-tick"},Math.round(max*(1-i/3))));
-    }
-    const xFor=i => left+(right-left)*i/Math.max(1,data.length-1);
-    const yFor=v => bottom - numero(v)/max*(bottom-top);
-    const coords=key=>data.map((d,i)=>[xFor(i),yFor(d[key])]);
-    const poly = pairs => pairs.map(([x,y],i)=>(i?"L":"M")+x.toFixed(2)+","+y.toFixed(2)).join(" ");
-    const yes = coords("si"), no=coords("no");
-    if (yes.length) {
-      const area=poly(yes)+" L"+yes[yes.length-1][0].toFixed(2)+","+bottom+
-        " L"+yes[0][0].toFixed(2)+","+bottom+" Z";
-      svg.appendChild(svgElement("path",{d:area,class:"chart-area"}));
-      svg.appendChild(svgElement("path",{d:poly(yes),class:"chart-line yes"}));
-      svg.appendChild(svgElement("path",{d:poly(no),class:"chart-line no"}));
-      for(const [key,points] of [["yes",yes],["no",no]]) {
-        for(const [x,y] of points) svg.appendChild(svgElement("circle",
-          {cx:x.toFixed(2),cy:y.toFixed(2),r:3.6,class:"chart-point "+key}));
-      }
-    }
-    data.forEach((d,i)=>{
-      const raw=String(d.fecha||"");
+    const group=(right-left)/data.length,width=Math.min(23,group*.25);
+    for(const [i,d] of data.entries()){
+      const center=left+group*(i+.5),raw=String(d.fecha||"");
       const label=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw.slice(8)+"/"+raw.slice(5,7):"—";
-      svg.appendChild(svgElement("text",{x:xFor(i),y:185,"text-anchor":"middle",class:"chart-tick"},label));
-    });
-    svg.setAttribute("aria-label", "Resultados de los últimos siete días. "+
-      data.map(d => d.fecha+": "+numero(d.si)+" sí, "+numero(d.no)+" no.").join(" "));
+      const g=svgElement("g",{class:"daily-group",tabindex:"0",role:"img","aria-label":label+": "+fmt(d.si)+" con factura, "+fmt(d.no)+" no completadas"});
+      g.appendChild(svgElement("title",{},label+" · "+fmt(d.si)+" con factura · "+fmt(d.no)+" no completadas"));
+      g.appendChild(svgElement("rect",{x:center-group*.47,y:top-4,width:group*.94,height:bottom-top+8,rx:7,class:"daily-hover"}));
+      for(const [key,offset,cls] of [["si",-width-2,"yes"],["no",2,"no"]]){
+        const count=numero(d[key]),height=count/max*(bottom-top),x=center+offset;
+        if(count>0){
+          g.appendChild(svgElement("rect",{x,y:bottom-height,width,height,rx:Math.min(4,height/2),class:"daily-bar "+cls}));
+          g.appendChild(svgElement("text",{x:x+width/2,y:bottom-height-5,"text-anchor":"middle",class:"daily-value "+cls},fmt(count)));
+        }else{
+          g.appendChild(svgElement("line",{x1:x,x2:x+width,y1:bottom,y2:bottom,class:"daily-zero "+cls}));
+        }
+      }
+      svg.appendChild(g);
+      svg.appendChild(svgElement("text",{x:center,y:185,"text-anchor":"middle",class:"chart-tick"},label));
+    }
+    svg.setAttribute("aria-label","Resultados diarios. "+data.map(d=>d.fecha+": "+numero(d.si)+" con factura, "+numero(d.no)+" no completadas.").join(" "));
   }
 
   function drawReasons(target, reasons, type) {
@@ -242,7 +222,7 @@
         requestAnimationFrame(()=>{segment.style.width=(numero(item[key])/highest*100).toFixed(2)+"%";});
       }
       const n=document.createElement("span");n.className="station-total";n.textContent=fmt(total(item));
-      wrap.append(name,track,n);root.appendChild(wrap);
+      const detail=document.createElement("span");detail.className="station-breakdown";detail.textContent=fmt(item.si)+" con factura · "+fmt(item.no)+" no · "+fmt(item.pendiente)+" pendientes · "+fmt(item.revision)+" revisión";wrap.append(name,track,n,detail);root.appendChild(wrap);
     }
     const legend=document.createElement("div");legend.className="station-legend";
     for(const [cls,label] of [["green","Con factura"],["red","No"],["yellow","Pendiente"],["lilac","Revisión"]]){

@@ -56,7 +56,7 @@
       </nav>
       <div class="sidebar-bottom">
         <div class="sidebar-system"><span class="status-light" id="side-dot"></span><div><strong>ARY Monitor</strong><small><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg> Solo lectura · LAN</small></div></div>
-        <div class="sidebar-foot">ARY CONTROL / V3.2</div>
+        <div class="sidebar-foot">ARY CONTROL / V3.3</div>
       </div>
     </aside>
     <button class="backdrop" id="backdrop" type="button" aria-label="Cerrar menú"></button>
@@ -100,46 +100,36 @@
         <div class="alert" id="alerta" hidden role="alert"></div>
 
         <section class="view active" id="vista-resumen" aria-label="Panel de resultados">
-          <div class="intro-ribbon command-hero">
-            <div class="hero-copy"><span class="hero-kicker"><i></i> CENTRO DE OPERACIONES</span><strong>El pulso de tu facturación.</strong><span>Controla solicitudes, resultados e incidencias desde una sola pantalla. Datos reales de la cola ARY.</span><div class="hero-actions"><button type="button" data-goto="folios"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3Z"/><path d="M8 8h8m-8 4h8m-8 4h4"/></svg><span>Explorar folios</span><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 17 17 7M7 7h10v10"/></svg></button><button type="button" data-goto="logs"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span>Abrir consola</span><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div></div>
-            <div class="hero-art" aria-hidden="true"><svg viewBox="0 0 360 175" fill="none"><defs><linearGradient id="hero-grad" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#f032a3"/><stop offset="1" stop-color="#fbd2ff"/></linearGradient></defs><g stroke="#fff" opacity=".12"><path d="M10 40H350M10 80H350M10 120H350M10 160H350M50 12V160M110 12V160M170 12V160M230 12V160M290 12V160"/></g><g fill="#fff" opacity=".13"><rect x="25" y="103" width="23" height="57" rx="5"/><rect x="78" y="83" width="23" height="77" rx="5"/><rect x="131" y="111" width="23" height="49" rx="5"/><rect x="184" y="65" width="23" height="95" rx="5"/><rect x="237" y="74" width="23" height="86" rx="5"/><rect x="290" y="30" width="23" height="130" rx="5"/></g><path class="hero-wave" d="M14 135 64 100 108 115 159 65 205 87 255 41 305 52 346 15" stroke="url(#hero-grad)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="346" cy="15" r="6" fill="#fff"/><circle cx="346" cy="15" r="12" stroke="#fbd2ff" opacity=".6"/></svg><small>ILUSTRACIÓN · NO SON DATOS REALES</small></div>
-            <span class="ribbon-pill" id="fecha-resumen">Sin datos</span>
-          </div>
+          <div class="report-strip"><span class="report-strip-label"><i></i> Resumen operativo</span><span class="report-period" id="fecha-resumen">Sin datos</span><div class="report-links"><button type="button" data-goto="folios">Historial de folios <span aria-hidden="true">↗</span></button><button type="button" data-goto="logs">Consola técnica <span aria-hidden="true">↗</span></button></div></div>
           <div class="metrics">
-            <article class="metric"><div class="metric-top"><span>Facturas · total</span><span class="metric-icon magenta"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M16 21H6a2 2 0 0 1-2-2V7m8 0h4m-4 4h4m-4 4h3"/></svg></span></div><strong id="k-total" data-count="0">—</strong><small>Solicitudes reales del periodo</small><span class="metric-accent"></span></article>
-            <article class="metric"><div class="metric-top"><span>Con factura · Sí</span><span class="metric-icon emerald"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 12l3 3 5-6"/><circle cx="12" cy="12" r="9"/></svg></span></div><strong id="k-si" data-count="0">—</strong><small>Envío solicitado o ya facturada</small><span class="metric-accent green"></span></article>
-            <article class="metric"><div class="metric-top"><span>No completadas</span><span class="metric-icon coral"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></span></div><strong id="k-no" data-count="0">—</strong><small>Sin emisión, según el registro</small><span class="metric-accent red"></span></article>
+            <article class="metric"><div class="metric-top"><span>Facturas · total</span><span class="metric-icon magenta"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M16 21H6a2 2 0 0 1-2-2V7m8 0h4m-4 4h4m-4 4h3"/></svg></span></div><strong id="k-total" data-count="0">—</strong><small>Solicitudes reales</small><span class="metric-accent"></span></article>
+            <article class="metric"><div class="metric-top"><span>Con factura · Sí</span><span class="metric-icon emerald"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 12l3 3 5-6"/><circle cx="12" cy="12" r="9"/></svg></span></div><strong id="k-si" data-count="0">—</strong><small>Envío o ya facturada</small><span class="metric-accent green"></span></article>
+            <article class="metric"><div class="metric-top"><span>No completadas</span><span class="metric-icon coral"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></span></div><strong id="k-no" data-count="0">—</strong><small>Sin emisión registrada</small><span class="metric-accent red"></span></article>
             <article class="metric"><div class="metric-top"><span>Pendientes</span><span class="metric-icon amber"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span></div><strong id="k-pend" data-count="0">—</strong><small>En cola o en ejecución</small><span class="metric-accent yellow"></span></article>
-            <article class="metric"><div class="metric-top"><span>Sin confirmar</span><span class="metric-icon lavender"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6l8-3Z"/><path d="M12 8v4m0 4h.01"/></svg></span></div><strong id="k-revision" data-count="0">—</strong><small>Requieren verificar en Polaris</small><span class="metric-accent lavender"></span></article>
+            <article class="metric"><div class="metric-top"><span>Sin confirmar</span><span class="metric-icon lavender"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6l8-3Z"/><path d="M12 8v4m0 4h.01"/></svg></span></div><strong id="k-revision" data-count="0">—</strong><small>Por verificar en Polaris</small><span class="metric-accent lavender"></span></article>
           </div>
 
           <div class="analytics-row overview-charts">
             <article class="panel distribution">
               <div class="panel-title"><div><p class="section-tag">ESTADÍSTICAS</p><h2>Resultado de facturación</h2><span class="panel-help">Distribución de solicitudes reales del periodo.</span></div><span class="panel-deco icon-tile"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 3a9 9 0 1 0 10 10H11V3Z"/><path d="M15 3v6h6a8 8 0 0 0-6-6Z"/></svg></span></div>
-              <div class="donut-layout">
-                <div class="donut-visual" role="img" aria-label="Distribución de facturación: Sí, No, Pendientes y Sin confirmar" id="donut-access">
-                  <svg class="donut" viewBox="0 0 120 120" aria-hidden="true">
-                    <circle class="donut-track" cx="60" cy="60" r="47" fill="none" stroke-width="13"/>
-                    <circle id="donut-si" class="donut-arc" cx="60" cy="60" r="47" pathLength="100" fill="none" stroke-width="13" stroke-dasharray="0 100"/>
-                    <circle id="donut-no" class="donut-arc" cx="60" cy="60" r="47" pathLength="100" fill="none" stroke-width="13" stroke-dasharray="0 100"/>
-                    <circle id="donut-pend" class="donut-arc" cx="60" cy="60" r="47" pathLength="100" fill="none" stroke-width="13" stroke-dasharray="0 100"/>
-                    <circle id="donut-revision" class="donut-arc" cx="60" cy="60" r="47" pathLength="100" fill="none" stroke-width="13" stroke-dasharray="0 100"/>
-                  </svg>
-                  <div class="donut-center"><strong id="donut-total">—</strong><span>FACTURAS</span></div>
+              <div class="outcome-overview">
+                <div class="outcome-headline"><div><span class="outcome-label">RESULTADO POSITIVO</span><strong id="outcome-percent">—</strong><span id="outcome-caption">Consultando solicitudes…</span></div><div class="outcome-total"><strong id="donut-total">—</strong><span>Solicitudes</span></div></div>
+                <div class="outcome-track" id="donut-access" role="img" aria-label="Distribución de resultados">
+                  <span id="donut-si" class="outcome-segment positive"></span><span id="donut-no" class="outcome-segment negative"></span><span id="donut-pend" class="outcome-segment pending"></span><span id="donut-revision" class="outcome-segment uncertain"></span>
                 </div>
-                <div class="legend">
-                  <div><span><i class="legend-dot green"></i> Con factura</span><strong id="legend-si">—</strong></div>
-                  <div><span><i class="legend-dot red"></i> No completadas</span><strong id="legend-no">—</strong></div>
-                  <div><span><i class="legend-dot yellow"></i> Pendientes</span><strong id="legend-pend">—</strong></div>
-                  <div><span><i class="legend-dot lilac"></i> Sin confirmar</span><strong id="legend-revision">—</strong></div>
-                  <p>Una solicitud de envío no garantiza la entrega del CFDI ni su UUID. «Ya facturado» no implica una nueva emisión.</p>
+                <div class="outcome-legend">
+                  <div><i class="legend-dot green"></i><span>Con factura</span><strong id="legend-si">—</strong></div>
+                  <div><i class="legend-dot red"></i><span>No completadas</span><strong id="legend-no">—</strong></div>
+                  <div><i class="legend-dot yellow"></i><span>Pendientes</span><strong id="legend-pend">—</strong></div>
+                  <div><i class="legend-dot lilac"></i><span>Sin confirmar</span><strong id="legend-revision">—</strong></div>
                 </div>
+                <p class="outcome-note">Incluye envíos solicitados y folios previamente facturados; no verifica UUID ni entrega del correo.</p>
               </div>
             </article>
             <article class="panel trend-panel">
-              <div class="panel-title"><div><p class="section-tag">TENDENCIA</p><h2>Movimiento reciente</h2><span class="panel-help">Facturas reales registradas en los últimos 7 días.</span></div><span class="panel-deco icon-tile"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 3v18h18M6 15l5-5 4 4 6-7m-5 0h5v5"/></svg></span></div>
+              <div class="panel-title"><div><p class="section-tag">TENDENCIA</p><h2>Facturación diaria</h2><span class="panel-help">Facturas reales registradas en los últimos 7 días.</span></div><span class="panel-deco icon-tile"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 3v18h18M6 15l5-5 4 4 6-7m-5 0h5v5"/></svg></span></div>
               <div class="trend-key"><span><i class="legend-dot green"></i> Con factura</span><span><i class="legend-dot red"></i> No completadas</span></div>
-              <div class="trend-wrap"><svg id="grafica-tendencia" viewBox="0 0 620 200" role="img" aria-label="Gráfica de tendencias durante 7 días"><text x="310" y="96" class="chart-empty" text-anchor="middle">Consultando datos…</text></svg></div>
+              <div class="trend-wrap"><svg id="grafica-tendencia" viewBox="0 0 620 200" role="img" aria-label="Barras comparativas de facturación diaria"><text x="310" y="96" class="chart-empty" text-anchor="middle">Consultando datos…</text></svg></div>
               <div class="trend-footer">Las fechas se agrupan por registro de solicitud, no por fecha del timbrado.</div>
             </article>
           </div>
@@ -202,7 +192,7 @@
             </div>
           </article>
 
-          <div class="analytics-row lower">
+          <div class="analytics-row lower insights-grid">
             <article class="panel reason-panel">
               <div class="panel-title"><div><p class="section-tag">DIAGNÓSTICO</p><h2>¿Por qué no se completó?</h2><span class="panel-help">Motivos agrupados para proteger datos del cliente.</span></div><button class="link-soft" data-goto="incidencias" type="button">Ver incidencias →</button></div>
               <div id="motivos-no" class="bars"><div class="empty">Consultando motivos…</div></div>
@@ -288,7 +278,7 @@
             <p class="disclaimer" id="logs-error" hidden></p>
           </article>
         </section>
-        <footer class="footer"><span>© ARY GASOLINERAS · MONITOR V3.2</span><span>Actualiza cada 10 s · <strong id="ultima-lectura">Aún sin lectura</strong></span></footer>
+        <footer class="footer"><span>© ARY GASOLINERAS · MONITOR V3.3</span><span>Actualiza cada 10 s · <strong id="ultima-lectura">Aún sin lectura</strong></span></footer>
       </main>
     </div>
   </div>
