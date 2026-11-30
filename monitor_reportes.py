@@ -44,6 +44,14 @@ def motivo_categorizado(estado, motivo):
         return "Datos incompletos"
     if e == "REVISION_ENTRADA":
         return "Validación de entrada pendiente"
+    if "fecha" in raw or "calendario" in raw:
+        return "Fecha / calendario de Polaris"
+    if "groq" in raw or "segunda lectura" in raw or "codigo de barras" in raw or "ocr" in raw:
+        return "Lectura de ticket / Groq"
+    if "timbrado" in raw or "posible cfdi" in raw:
+        return "Timbrado / CFDI no confirmado"
+    if "contraseña" in raw or "contrasena" in raw or "credencial" in raw or "api key" in raw:
+        return "Credenciales / acceso"
     if "primer plano" in raw or "foco" in raw or "ventana" in raw or "foreground" in raw:
         return "Pantalla / primer plano de Polaris"
     if "cliente no registrado" in raw or "no existe el cliente" in raw:
