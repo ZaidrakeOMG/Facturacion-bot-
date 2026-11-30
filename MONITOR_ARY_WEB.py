@@ -236,12 +236,14 @@ class Handler(BaseHTTPRequestHandler):
             params=parse_qs(urlsplit(self.path).query,keep_blank_values=True)
             try:
                 if ruta=="/api/folios":
-                    if set(params)-{"buscar","offset"} or any(len(v)!=1 for v in params.values()):
+                    if set(params)-{"buscar","offset","grupo"} or any(len(v)!=1 for v in params.values()):
                         raise ValueError()
                     query=params.get("buscar",[""])[0]
                     off=params.get("offset",["0"])[0]
                     if len(query)>80 or not off.isdigit() or len(off)>8:raise ValueError()
-                    result=folios(self.server.base/"data"/"cola_operaciones.sqlite3",buscar=query,offset=int(off))
+                    group=params.get("grupo",["todos"])[0]
+                    if group not in ("todos","si","no","pendiente","revision"):raise ValueError()
+                    result=folios(self.server.base/"data"/"cola_operaciones.sqlite3",buscar=query,grupo=group,offset=int(off))
                 else:
                     if params:raise ValueError()
                     result={"eventos":eventos(self.server.base)}

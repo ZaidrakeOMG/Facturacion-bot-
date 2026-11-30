@@ -45,7 +45,7 @@ class AuditoriaTab(ttk.Frame):
             q=self.query.get().strip()
             data=folios(self.app.cola.store.path,buscar=q,offset=self.page*100)
             ev=[e for e in eventos(base,limit=500) if not q or q.casefold() in json.dumps(e,ensure_ascii=False).casefold()]
-            for tree,rows in ((self.logs,[(e["fecha"],e["referencia"],e["etapa"],e["estado"],e["motivo"],e["error"],str(e["datos"])) for e in ev]),
+            for tree,rows in ((self.logs,[(e["fecha"],e["referencia"],e["etapa"],e["estado"],e.get("detalle") or e["motivo"],e["error"],str(e["datos"])) for e in ev]),
                               (self.folios,[(r["folio"],r["estacion"],r["fecha_ticket"],r["estado"],r["dispositivo"],r["referencia"],r["motivo"],"Sí" if r["archivado"] else "No") for r in data["filas"]])):
                 tree.delete(*tree.get_children())
                 for row in rows:tree.insert("","end",values=row)

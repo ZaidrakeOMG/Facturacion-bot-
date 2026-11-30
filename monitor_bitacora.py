@@ -7,7 +7,7 @@ import re
 import sqlite3
 from monitor_reportes import clasificar, estacion_segura
 
-def folios(path, *, buscar="", offset=0, limit=100):
+def folios(path, *, buscar="", grupo="todos", offset=0, limit=100):
     offset=max(0,int(offset));limit=min(200,max(1,int(limit)))
     # Query all historical real invoices including archived; no raw RFC, email,
     # fiscal address or original data is returned. Use JSON parsing in Python.
@@ -28,6 +28,7 @@ def folios(path, *, buscar="", offset=0, limit=100):
             station=estacion_segura(d.get("estacion"))
             ref=str(r["id"])[:12].upper()
             group,label,reason=clasificar("FACTURA",r["estado"],False,r["motivo"],r["riesgo_cfdi"])
+            if grupo!="todos" and grupo!=group:continue
             if buscar and buscar.casefold() not in (folio+" "+station+" "+ref+" "+label).casefold():continue
             count+=1
             if count<=offset or len(rows)>=limit:continue
@@ -61,6 +62,7 @@ def eventos(base,limit=250):
                             "estado":etapa_segura(r.get("estado")),
                             "motivo":etapa_segura(r.get("motivo")) if r.get("motivo") else "",
                             "error":etapa_segura(r.get("error")) if r.get("error") else "",
+                            "detalle":etapa_segura(r.get("detalle")) if r.get("detalle") else "",
                             "datos":{k:v for k,v in (r.get("datos") or {}).items()
                                      if k in ("fecha_objetivo","fecha_observada","coincide","vacio","habilitado","foco","controles_revisados","http")
                                      and (type(v) in (bool,int) or isinstance(v,str) and re.fullmatch(r"\d{1,4}[-/]\d{1,2}[-/]\d{1,4}",v))}})

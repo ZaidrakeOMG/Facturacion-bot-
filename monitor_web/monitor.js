@@ -444,13 +444,13 @@
   }
   async function loadFolios(){
     const seq=++folioSeq;
-    try{const data=await apiRead("/api/folios?buscar="+encodeURIComponent($("folio-buscar").value.trim())+"&offset="+folioOffset);
+    try{const data=await apiRead("/api/folios?buscar="+encodeURIComponent($("folio-buscar").value.trim())+"&offset="+folioOffset+"&grupo="+encodeURIComponent($("folio-grupo").value));
       if(seq!==folioSeq)return;folioData=data;$("folio-error").hidden=true;renderFolios();
     }catch(e){if(seq!==folioSeq)return;$("folio-error").hidden=false;set("folio-error","No fue posible consultar los folios. Revisa la conexión del monitor.");}
   }
   let searchTimer;
   $("folio-buscar").addEventListener("input",()=>{clearTimeout(searchTimer);folioOffset=0;searchTimer=setTimeout(loadFolios,300);});
-  $("folio-grupo").addEventListener("change",renderFolios);
+  $("folio-grupo").addEventListener("change",()=>{folioOffset=0;loadFolios();});
   $("folio-prev").addEventListener("click",()=>{folioOffset=Math.max(0,folioOffset-100);loadFolios();});
   $("folio-next").addEventListener("click",()=>{folioOffset+=100;loadFolios();});
   function renderLogs(){
@@ -460,7 +460,7 @@
     for(const r of rows){
       const tr=document.createElement("tr");cell(tr,r.fecha,"mono");cell(tr,r.referencia||"—","mono");cell(tr,r.etapa);
       const tag=document.createElement("span");tag.className="badge "+(/ERROR|EXCEPCION|CRITICAL/.test(r.estado)?"no":/WARNING|REVISION|AVISO/.test(r.estado)?"revision":"si");tag.textContent=r.estado;
-      cell(tr,"").appendChild(tag);cell(tr,[r.motivo,r.error].filter(Boolean).join(" · ")||"—");
+      cell(tr,"").appendChild(tag);cell(tr,[r.detalle||r.motivo,r.error].filter(Boolean).join(" · ")||"—");
       cell(tr,Object.entries(r.datos||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+String(v)).join(" · ")||"—");body.appendChild(tr);
     }set("logs-total",fmt(rows.length)+" eventos");
   }
