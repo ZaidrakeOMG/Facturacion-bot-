@@ -4,6 +4,20 @@
   const $ = id => document.getElementById(id);
   const q = s => document.querySelectorAll(s);
   const ns = "http://www.w3.org/2000/svg";
+  const statusGlyphs = {"si":["M8 12l3 3 5-6","M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18"],"no":["M9 9l6 6m0-6-6 6","M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18"],"pendiente":["M12 7v5l3 2","M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18"],"revision":["M12 3 3 20h18L12 3Z","M12 9v4m0 3h.01"],"prueba":["M9 3h6m-5 0v7l-6 9a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3M8 15h8"],"fuel":["M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h15M4 12h11m0 3h2a2 2 0 0 1 2 2v1a1 1 0 0 0 2 0V9l-3-3"]};
+  function localIcon(kind){
+    const icon=document.createElementNS(ns,"svg");
+    for(const [k,v] of Object.entries({class:"ui-icon",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.7","stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true",focusable:"false"}))icon.setAttribute(k,v);
+    for(const d of statusGlyphs[kind] || statusGlyphs.revision){
+      const p=document.createElementNS(ns,"path");p.setAttribute("d",d);icon.appendChild(p);
+    }
+    return icon;
+  }
+  function decorateBadge(badge){
+    const kind=["si","no","pendiente","revision","prueba"].find(k=>badge.classList.contains(k))||"revision";
+    badge.prepend(localIcon(kind));badge.classList.add("has-icon");
+  }
+
   const fmt = n => (Number(n) || 0).toLocaleString("es-MX");
   const numero = n => Math.max(0, Number(n) || 0);
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -218,7 +232,7 @@
     const highest=Math.max(1,...rows.map(total));
     for(const item of rows){
       const wrap=document.createElement("div");wrap.className="station-line";
-      const name=document.createElement("span");name.className="station-label";name.textContent=item.nombre;
+      const name=document.createElement("span");name.className="station-label";const stationText=document.createElement("span");stationText.textContent=item.nombre;name.append(localIcon("fuel"),stationText);
       name.title=item.nombre;
       const track=document.createElement("div");track.className="station-track";
       for(const [key,cls] of [["si","yes"],["no","no"],["pendiente","pending"],["revision","review"]]){
@@ -273,7 +287,7 @@
         ["si","no","pendiente","revision","prueba"].includes(row.grupo)?row.grupo:
           row.grupo?.startsWith("alta_si")?"si":row.grupo?.startsWith("alta_no")?"no":
           row.grupo?.startsWith("alta_pendiente")?"pendiente":"revision");
-      badge.textContent=row.resultado;td.appendChild(badge);
+      badge.textContent=row.resultado;decorateBadge(badge);td.appendChild(badge);
       cell(tr,row.motivo==="—"?"Sin incidencia registrada":row.motivo);
       cell(tr,fecha(row.actualizado,true));
       body.appendChild(tr);
@@ -434,7 +448,7 @@
     for(const r of rows){
       const tr=document.createElement("tr");
       cell(tr,r.folio,"mono");cell(tr,r.estacion);cell(tr,r.fecha_ticket||"—");
-      const badge=document.createElement("span");badge.className="badge "+(["si","no","pendiente","revision"].includes(r.grupo)?r.grupo:"revision");badge.textContent=r.estado;
+      const badge=document.createElement("span");badge.className="badge "+(["si","no","pendiente","revision"].includes(r.grupo)?r.grupo:"revision");badge.textContent=r.estado;decorateBadge(badge);
       cell(tr,"").appendChild(badge);cell(tr,deviceLabel(r.dispositivo));cell(tr,r.motivo);
       cell(tr,r.referencia,"mono");cell(tr,r.archivado?"Sí":"No");body.appendChild(tr);
     }
@@ -459,7 +473,7 @@
     if(!rows.length)emptyRow(body,"Sin eventos registrados para estos filtros.",6);
     for(const r of rows){
       const tr=document.createElement("tr");cell(tr,r.fecha,"mono");cell(tr,r.referencia||"—","mono");cell(tr,r.etapa);
-      const tag=document.createElement("span");tag.className="badge "+(/ERROR|EXCEPCION|CRITICAL/.test(r.estado)?"no":/WARNING|REVISION|AVISO/.test(r.estado)?"revision":"si");tag.textContent=r.estado;
+      const tag=document.createElement("span");tag.className="badge "+(/ERROR|EXCEPCION|CRITICAL/.test(r.estado)?"no":/WARNING|REVISION|AVISO/.test(r.estado)?"revision":"si");tag.textContent=r.estado;decorateBadge(tag);
       cell(tr,"").appendChild(tag);cell(tr,[r.detalle||r.motivo,r.error].filter(Boolean).join(" · ")||"—");
       cell(tr,Object.entries(r.datos||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+String(v)).join(" · ")||"—");body.appendChild(tr);
     }set("logs-total",fmt(rows.length)+" eventos");
