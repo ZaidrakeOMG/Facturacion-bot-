@@ -56,7 +56,7 @@
       </nav>
       <div class="sidebar-bottom">
         <div class="sidebar-system"><span class="status-light" id="side-dot"></span><div><strong>ARY Monitor</strong><small>Solo lectura · Conexión LAN</small></div></div>
-        <div class="sidebar-foot">GASOLINERAS ARY · 2026</div>
+        <div class="sidebar-foot">ARY CONTROL / V3.1</div>
       </div>
     </aside>
     <button class="backdrop" id="backdrop" type="button" aria-label="Cerrar menú"></button>
@@ -100,7 +100,11 @@
         <div class="alert" id="alerta" hidden role="alert"></div>
 
         <section class="view active" id="vista-resumen" aria-label="Panel de resultados">
-          <div class="intro-ribbon"><span class="ribbon-symbol">✦</span><div><strong>Visión general de facturación</strong><span>Resultados reales registrados en la cola. Las pruebas y altas no se cuentan como facturas.</span></div><span class="ribbon-pill" id="fecha-resumen">Sin datos</span></div>
+          <div class="intro-ribbon command-hero">
+            <div class="hero-copy"><span class="hero-kicker"><i></i> CENTRO DE OPERACIONES</span><strong>El pulso de tu facturación.</strong><span>Controla solicitudes, resultados e incidencias desde una sola pantalla. Datos reales de la cola ARY.</span><div class="hero-actions"><button type="button" data-goto="folios">Explorar folios <b>↗</b></button><button type="button" data-goto="logs">Abrir consola <b>→</b></button></div></div>
+            <div class="hero-art" aria-hidden="true"><svg viewBox="0 0 360 175" fill="none"><defs><linearGradient id="hero-grad" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#f032a3"/><stop offset="1" stop-color="#fbd2ff"/></linearGradient></defs><g stroke="#fff" opacity=".12"><path d="M10 40H350M10 80H350M10 120H350M10 160H350M50 12V160M110 12V160M170 12V160M230 12V160M290 12V160"/></g><g fill="#fff" opacity=".13"><rect x="25" y="103" width="23" height="57" rx="5"/><rect x="78" y="83" width="23" height="77" rx="5"/><rect x="131" y="111" width="23" height="49" rx="5"/><rect x="184" y="65" width="23" height="95" rx="5"/><rect x="237" y="74" width="23" height="86" rx="5"/><rect x="290" y="30" width="23" height="130" rx="5"/></g><path class="hero-wave" d="M14 135 64 100 108 115 159 65 205 87 255 41 305 52 346 15" stroke="url(#hero-grad)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="346" cy="15" r="6" fill="#fff"/><circle cx="346" cy="15" r="12" stroke="#fbd2ff" opacity=".6"/></svg><small>ILUSTRACIÓN · NO SON DATOS REALES</small></div>
+            <span class="ribbon-pill" id="fecha-resumen">Sin datos</span>
+          </div>
           <div class="metrics">
             <article class="metric"><div class="metric-top"><span>Facturas · total</span><span class="metric-icon magenta">▣</span></div><strong id="k-total" data-count="0">—</strong><small>Solicitudes reales del periodo</small><span class="metric-accent"></span></article>
             <article class="metric"><div class="metric-top"><span>Con factura · Sí</span><span class="metric-icon emerald">✓</span></div><strong id="k-si" data-count="0">—</strong><small>Envío solicitado o ya facturada</small><span class="metric-accent green"></span></article>
@@ -109,7 +113,7 @@
             <article class="metric"><div class="metric-top"><span>Sin confirmar</span><span class="metric-icon lavender">!</span></div><strong id="k-revision" data-count="0">—</strong><small>Requieren verificar en Polaris</small><span class="metric-accent lavender"></span></article>
           </div>
 
-          <div class="analytics-row">
+          <div class="analytics-row overview-charts">
             <article class="panel distribution">
               <div class="panel-title"><div><p class="section-tag">ESTADÍSTICAS</p><h2>Resultado de facturación</h2><span class="panel-help">Distribución de solicitudes reales del periodo.</span></div><span class="panel-deco">01</span></div>
               <div class="donut-layout">
@@ -284,7 +288,7 @@
             <p class="disclaimer" id="logs-error" hidden></p>
           </article>
         </section>
-        <footer class="footer"><span>© ARY GASOLINERAS · CENTRO DE CONTROL</span><span>Actualiza cada 10 s · <strong id="ultima-lectura">Aún sin lectura</strong></span></footer>
+        <footer class="footer"><span>© ARY GASOLINERAS · MONITOR V3.1</span><span>Actualiza cada 10 s · <strong id="ultima-lectura">Aún sin lectura</strong></span></footer>
       </main>
     </div>
   </div>
