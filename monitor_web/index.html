@@ -45,6 +45,14 @@
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span>
           <span class="nav-title">Cola y sistema</span>
         </button>
+        <button class="nav-link" type="button" data-view="folios">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3Z"/><path d="M8 8h8M8 12h8M8 16h4"/></svg></span>
+          <span class="nav-title">Bitácora de folios</span>
+        </button>
+        <button class="nav-link" type="button" data-view="logs">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg></span>
+          <span class="nav-title">Logs técnicos</span>
+        </button>
       </nav>
       <div class="sidebar-bottom">
         <div class="sidebar-system"><span class="status-light" id="side-dot"></span><div><strong>ARY Monitor</strong><small>Solo lectura · Conexión LAN</small></div></div>
@@ -257,6 +265,25 @@
           </article>
         </section>
 
+        <section class="view" id="vista-folios" aria-label="Bitácora de folios" hidden>
+          <div class="audit-hero"><div><p class="section-tag">TRAZABILIDAD · HISTÓRICO</p><h2>Todos los folios, una sola vista.</h2><p>Consulta intentos reales, incluidos los archivados. No se muestran RFC ni correos.</p></div><span class="audit-mark">#</span></div>
+          <article class="panel audit-panel">
+            <div class="panel-title"><div><p class="section-tag">LIBRO DE CONTROL</p><h2>Historial de tickets</h2><span class="panel-help">No equivale a un registro de UUID del SAT.</span></div><span class="pill neutral" id="folios-total">—</span></div>
+            <div class="table-tools"><label class="search-box"><input id="folio-buscar" type="search" autocomplete="off" placeholder="Buscar folio, estación o referencia" aria-label="Buscar folio"></label>
+              <select class="filter-select" id="folio-grupo" aria-label="Resultado visible"><option value="todos">Todos en esta página</option><option value="si">Enviados / ya facturados</option><option value="no">No completados</option><option value="revision">Sin confirmar</option><option value="pendiente">Pendientes</option></select></div>
+            <div class="table-scroll"><table><thead><tr><th>Folio</th><th>Estación</th><th>Fecha ticket</th><th>Resultado</th><th>Dispositivo</th><th>Motivo</th><th>Referencia</th><th>Archivado</th></tr></thead><tbody id="folios-filas"><tr><td colspan="8">Consultando historial…</td></tr></tbody></table></div>
+            <div class="table-foot"><button class="link-soft" id="folio-prev" type="button">← Anterior</button><span id="folio-page">Página 1</span><button class="link-soft" id="folio-next" type="button">Siguiente →</button></div>
+            <p class="disclaimer" id="folio-error" hidden></p>
+          </article>
+        </section>
+        <section class="view" id="vista-logs" aria-label="Logs técnicos" hidden>
+          <div class="audit-hero"><div><p class="section-tag">OBSERVABILIDAD · ACTIVIDAD</p><h2>Descubre qué pasó y cuándo.</h2><p>Eventos del portal, Groq, cola, controles de Polaris y cierre. Sin credenciales ni documentos.</p></div><span class="audit-mark">⌁</span></div>
+          <article class="panel audit-panel"><div class="panel-title"><div><p class="section-tag">CONSOLA OPERATIVA</p><h2>Bitácora técnica en vivo</h2><span class="panel-help">Últimos 250 eventos registrados por la nueva versión.</span></div><span class="pill neutral" id="logs-total">—</span></div>
+            <div class="table-tools"><label class="search-box"><input id="logs-buscar" type="search" autocomplete="off" placeholder="Buscar etapa, referencia o motivo" aria-label="Buscar evento"></label><select class="filter-select" id="logs-filtro" aria-label="Nivel"><option value="todos">Todos los eventos</option><option value="error">Errores y excepciones</option><option value="warning">Avisos</option></select></div>
+            <div class="table-scroll"><table class="audit-table"><thead><tr><th>Fecha</th><th>Referencia</th><th>Etapa</th><th>Estado</th><th>Diagnóstico</th><th>Datos</th></tr></thead><tbody id="logs-filas"><tr><td colspan="6">Consultando eventos…</td></tr></tbody></table></div>
+            <p class="disclaimer" id="logs-error" hidden></p>
+          </article>
+        </section>
         <footer class="footer"><span>© ARY GASOLINERAS · CENTRO DE CONTROL</span><span>Actualiza cada 10 s · <strong id="ultima-lectura">Aún sin lectura</strong></span></footer>
       </main>
     </div>

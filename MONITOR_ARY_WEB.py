@@ -231,6 +231,25 @@ class Handler(BaseHTTPRequestHandler):
                 ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8")
             return self._responder(200, body, "application/json; charset=utf-8")
+        if ruta in ("/api/folios","/api/logs"):
+            from monitor_bitacora import folios,eventos
+            params=parse_qs(urlsplit(self.path).query,keep_blank_values=True)
+            try:
+                if ruta=="/api/folios":
+                    if set(params)-{"buscar","offset"} or any(len(v)!=1 for v in params.values()):
+                        raise ValueError()
+                    query=params.get("buscar",[""])[0]
+                    off=params.get("offset",["0"])[0]
+                    if len(query)>80 or not off.isdigit() or len(off)>8:raise ValueError()
+                    result=folios(self.server.base/"data"/"cola_operaciones.sqlite3",buscar=query,offset=int(off))
+                else:
+                    if params:raise ValueError()
+                    result={"eventos":eventos(self.server.base)}
+            except ValueError:
+                return self._error(400,"Consulta no válida.")
+            except (OSError,sqlite3.Error):
+                return self._error(503,"Bitácora temporalmente no disponible.")
+            return self._responder(200,json.dumps(result,ensure_ascii=False).encode("utf-8"),"application/json; charset=utf-8")
         assets = {
             "/": ("index.html", "text/html; charset=utf-8"),
             "/monitor.css": ("monitor.css", "text/css; charset=utf-8"),
@@ -240,7 +259,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, "Ruta no disponible.")
         filename, mime = assets[ruta]
         try:
-            body = (self.server.base / "monitor_web" / filename).read_bytes()
+            # Astro static build is served by the same authenticated server.
+            # Existing VM can continue using the compatible fallback if not built.
+            dist=self.server.base/"monitor_astro"/"dist"
+            folder=dist if all((dist/f).is_file() for f in ("index.html","monitor.css","monitor.js")) else self.server.base/"monitor_web"
+            body = (folder / filename).read_bytes()
         except OSError:
             return self._error(503, "Falta un archivo del monitor.")
         self._responder(200, body, mime)

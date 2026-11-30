@@ -12,7 +12,9 @@
     resumen: ["Dashboard", "Panel de resultados.", "Una lectura clara de las solicitudes que atiende ARY Facturación Bot."],
     solicitudes: ["Solicitudes", "Historial de solicitudes.", "Consulta el estado de cada trámite sin exponer los datos fiscales del cliente."],
     incidencias: ["Incidencias", "Análisis de motivos.", "Identifica por qué no se completaron trámites y cuáles requieren revisión."],
-    operacion: ["Cola y sistema", "Operación en tiempo real.", "Cola, avisos y actividad persistida en la VM, sin controlar Polaris."]
+    operacion: ["Cola y sistema", "Operación en tiempo real.", "Cola, avisos y actividad persistida en la VM, sin controlar Polaris."],
+    folios: ["Bitácora de folios", "Historial de tickets.", "Trazabilidad de cada intento de facturación."],
+    logs: ["Logs técnicos", "Diagnóstico operativo.", "Identifica la etapa, el evento y la referencia de cada solicitud."]
   };
 
   function fecha(epoch, full=false) {
@@ -81,6 +83,8 @@
     $("shell").classList.remove("menu-open");
     $("btn-menu").setAttribute("aria-expanded", "false");
     if (state.data && name === "solicitudes") renderTable();
+    if(name==="folios") loadFolios();
+    if(name==="logs") loadLogs();
     window.scrollTo({top: 0, behavior: reducedMotion ? "auto" : "smooth"});
   }
   for (const button of q("[data-view]")) button.addEventListener("click", () => openView(button.dataset.view));
@@ -413,9 +417,59 @@
       state.busy=false;$("btn-refresh").disabled=false;
     }
   }
+  const deviceLabel = d => ({telefono:"Teléfono",computadora:"Computadora",tableta:"Tableta",no_identificado:"No identificado"})[d] || "No identificado";
+  let folioOffset=0, folioSeq=0, folioData=null, logsData=[];
+  async function apiRead(url){
+    const response=await fetch(url,{cache:"no-store",credentials:"same-origin",headers:{Accept:"application/json"}});
+    if(!response.ok)throw Error("HTTP "+response.status);
+    return response.json();
+  }
+  function emptyRow(body,text,n){const tr=document.createElement("tr");const td=cell(tr,text,"empty");td.colSpan=n;body.appendChild(tr);}
+  function renderFolios(){
+    const body=$("folios-filas");body.replaceChildren();
+    if(!folioData){emptyRow(body,"Sin consulta disponible",8);return;}
+    const group=$("folio-grupo").value;
+    const rows=folioData.filas.filter(r=>group==="todos"||r.grupo===group);
+    if(!rows.length)emptyRow(body,"Sin folios con estos filtros.",8);
+    for(const r of rows){
+      const tr=document.createElement("tr");
+      cell(tr,r.folio,"mono");cell(tr,r.estacion);cell(tr,r.fecha_ticket||"—");
+      const badge=document.createElement("span");badge.className="badge "+(["si","no","pendiente","revision"].includes(r.grupo)?r.grupo:"revision");badge.textContent=r.estado;
+      cell(tr,"").appendChild(badge);cell(tr,deviceLabel(r.dispositivo));cell(tr,r.motivo);
+      cell(tr,r.referencia,"mono");cell(tr,r.archivado?"Sí":"No");body.appendChild(tr);
+    }
+    set("folios-total",fmt(folioData.total)+" registros");
+    set("folio-page","Página "+(Math.floor(folioOffset/100)+1)+" · "+fmt(folioData.total)+" intentos");
+    $("folio-prev").disabled=folioOffset===0;$("folio-next").disabled=folioOffset+100>=folioData.total;
+  }
+  async function loadFolios(){
+    const seq=++folioSeq;
+    try{const data=await apiRead("/api/folios?buscar="+encodeURIComponent($("folio-buscar").value.trim())+"&offset="+folioOffset);
+      if(seq!==folioSeq)return;folioData=data;$("folio-error").hidden=true;renderFolios();
+    }catch(e){if(seq!==folioSeq)return;$("folio-error").hidden=false;set("folio-error","No fue posible consultar los folios. Revisa la conexión del monitor.");}
+  }
+  let searchTimer;
+  $("folio-buscar").addEventListener("input",()=>{clearTimeout(searchTimer);folioOffset=0;searchTimer=setTimeout(loadFolios,300);});
+  $("folio-grupo").addEventListener("change",renderFolios);
+  $("folio-prev").addEventListener("click",()=>{folioOffset=Math.max(0,folioOffset-100);loadFolios();});
+  $("folio-next").addEventListener("click",()=>{folioOffset+=100;loadFolios();});
+  function renderLogs(){
+    const body=$("logs-filas");body.replaceChildren();const query=$("logs-buscar").value.trim().toLowerCase();const filter=$("logs-filtro").value;
+    const rows=logsData.filter(r=>(!query||JSON.stringify(r).toLowerCase().includes(query))&&(filter==="todos"||(filter==="error"?/ERROR|EXCEPCION|CRITICAL/.test(r.estado):/AVISO|WARNING|REVISION/.test(r.estado))));
+    if(!rows.length)emptyRow(body,"Sin eventos registrados para estos filtros.",6);
+    for(const r of rows){
+      const tr=document.createElement("tr");cell(tr,r.fecha,"mono");cell(tr,r.referencia||"—","mono");cell(tr,r.etapa);
+      const tag=document.createElement("span");tag.className="badge "+(/ERROR|EXCEPCION|CRITICAL/.test(r.estado)?"no":/WARNING|REVISION|AVISO/.test(r.estado)?"revision":"si");tag.textContent=r.estado;
+      cell(tr,"").appendChild(tag);cell(tr,[r.motivo,r.error].filter(Boolean).join(" · ")||"—");
+      cell(tr,Object.entries(r.datos||{}).map(([k,v])=>k.replaceAll("_"," ")+": "+String(v)).join(" · ")||"—");body.appendChild(tr);
+    }set("logs-total",fmt(rows.length)+" eventos");
+  }
+  let logsBusy=false;
+  async function loadLogs(){if(logsBusy)return;logsBusy=true;try{const data=await apiRead("/api/logs");logsData=data.eventos||[];$("logs-error").hidden=true;renderLogs();}catch(e){$("logs-error").hidden=false;set("logs-error","No fue posible consultar los eventos.");}finally{logsBusy=false;}}
+  $("logs-buscar").addEventListener("input",renderLogs);$("logs-filtro").addEventListener("change",renderLogs);
   $("selector-periodo").addEventListener("change",()=>{state.charts="";actualizar();});
-  $("btn-refresh").addEventListener("click",actualizar);
+  $("btn-refresh").addEventListener("click",()=>{actualizar();if(state.currentView==="folios")loadFolios();if(state.currentView==="logs")loadLogs();});
   openView("resumen");
   actualizar();
-  window.setInterval(()=>{if(!document.hidden)actualizar();},10000);
+  window.setInterval(()=>{if(!document.hidden){actualizar();if(state.currentView==="logs")loadLogs();if(state.currentView==="folios")loadFolios();}},10000);
 })();
