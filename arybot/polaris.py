@@ -2139,6 +2139,27 @@ class PolarisBot:
                 cur=win32gui.GetParent(cur)
             except Exception:
                 break
+        # WindowFromPoint sometimes returns the date wrapper rather than its
+        # child edit. Enumerate only within an identified TcxDateEdit, never
+        # other controls of the invoice (which may also contain dates).
+        wrappers=[c for c in candidatos if 'DATEEDIT' in self._class_name(c).upper()]
+        for wrapper in wrappers:
+            def visit(child,_):
+                try:
+                    cls=self._class_name(child).upper()
+                    if ('EDIT' in cls and 'DATEEDIT' not in cls and 'COMBO' not in cls
+                            and self._same_polaris_process(inv,child)
+                            and self._is_descendant_or_same(wrapper,child)
+                            and self._window_exists_visible(child)
+                            and child not in candidatos):
+                        candidatos.append(child)
+                except Exception:
+                    pass
+                return True
+            try:
+                win32gui.EnumChildWindows(wrapper,visit,None)
+            except Exception:
+                pass
         fechas=[]
         for control in candidatos:
             value=''
@@ -2256,25 +2277,27 @@ class PolarisBot:
             {'fecha_objetivo':visible}
         )
 
-        # Mismo gesto del video: encabezado mes/año -> vista de meses del año.
-        self._calendar_click_rel(popup,.50,.105,'abrir vista de meses/año',wait=.30)
+        # Avoid navigating the month grid if the displayed date already
+        # establishes the requested month. Otherwise use the original flow.
+        if not current_text or (current.year,current.month)!=(target.year,target.month):
+            self._calendar_click_rel(popup,.50,.105,'abrir vista de meses/año',wait=.30)
 
-        # Navegar por año usando flechas del calendario.
-        diff=target.year-current.year
-        if abs(diff)>15:
-            self._screenshot_error("fecha_anio_fuera_rango")
-            raise PolarisError("La fecha del ticket está demasiado alejada para navegarla de forma segura.")
-        if diff:
-            x=.955 if diff>0 else .045
-            for _ in range(abs(diff)):
-                self._calendar_click_rel(popup,x,.105,'cambiar año',wait=.17)
+            # Navegar por año usando flechas del calendario.
+            diff=target.year-current.year
+            if abs(diff)>15:
+                self._screenshot_error("fecha_anio_fuera_rango")
+                raise PolarisError("La fecha del ticket está demasiado alejada para navegarla de forma segura.")
+            if diff:
+                x=.955 if diff>0 else .045
+                for _ in range(abs(diff)):
+                    self._calendar_click_rel(popup,x,.105,'cambiar año',wait=.17)
 
-        # Vista de meses 4x3, como se observa en Polaris.
-        mi=target.month-1
-        mrow,mcol=divmod(mi,4)
-        month_x=(.13,.38,.62,.87)[mcol]
-        month_y=(.30,.53,.77)[mrow]
-        self._calendar_click_rel(popup,month_x,month_y,'seleccionar mes',wait=.34)
+            # Vista de meses 4x3, como se observa en Polaris.
+            mi=target.month-1
+            mrow,mcol=divmod(mi,4)
+            month_x=(.13,.38,.62,.87)[mcol]
+            month_y=(.30,.53,.77)[mrow]
+            self._calendar_click_rel(popup,month_x,month_y,'seleccionar mes',wait=.34)
 
         # Vista mensual: domingo primero y seis filas.
         col,row=self._calendar_day_cell(target.year,target.month,target.day)
@@ -2283,14 +2306,18 @@ class PolarisBot:
         self._calendar_click_rel(popup,day_x,day_y,'seleccionar día',wait=.45)
 
         # Verificar que el campo Fecha quedó EXACTAMENTE con la fecha solicitada.
-        end=time.time()+3.0
+        end=time.monotonic()+7.0
         stable=0
         observed=''
-        while time.time()<end:
+        last_read_error=''
+        while time.monotonic()<end:
             try:
-                _,observed=self._read_date_control(inv)
-                match=coincide('fecha',observed,visible)
-            except Exception:
+                _,reading=self._read_date_control(inv)
+                if reading:
+                    observed=reading
+                match=coincide('fecha',reading,visible)
+            except Exception as exc:
+                last_read_error=type(exc).__name__
                 match=False
             stable=stable+1 if match else 0
             if stable>=2:
@@ -2302,7 +2329,8 @@ class PolarisBot:
             self.diag.evento(
                 'FACTURACION: fecha','ERROR',
                 'El calendario no dejó la fecha solicitada. No se continúa al folio.',
-                {'fecha_objetivo':visible,'fecha_observada':observed,'coincide':False}
+                {'fecha_objetivo':visible,'fecha_observada':observed,
+                 'error_lectura':last_read_error,'coincide':False}
             )
             raise PolarisError(
                 f"Fecha incorrecta en Polaris: quedó {observed or 'sin lectura'} "

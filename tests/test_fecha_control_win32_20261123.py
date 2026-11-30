@@ -40,3 +40,17 @@ def test_sin_lectura_no_inventa_fecha(monkeypatch):
         GetWindowText=lambda h:''),raising=False)
     bot,_ = _bot(None,{10:'',20:''})
     assert bot._read_date_control(100)==(10,'')
+
+
+def test_fecha_wrapper_localiza_editor_hijo_sin_leer_otro_campo(monkeypatch):
+    bot, _ = _bot(None, {10:'',20:'',30:'28/11/2026',40:'30/11/2026'})
+    bot._date_hwnd_at_point=lambda inv:20
+    bot._same_polaris_process=lambda inv,h:h in (10,20,30,40)
+    bot._class_name=lambda h:{20:'TcxDateEdit',30:'TcxCustomInnerTextEdit',40:'TcxCustomInnerTextEdit'}.get(h,'')
+    bot._is_descendant_or_same=lambda root,h:root==20 and h==30
+    bot._window_exists_visible=lambda h:True
+    monkeypatch.setattr(polaris,'win32gui',SimpleNamespace(
+        GetParent=lambda h:{20:100}.get(h,0),
+        GetWindowText=lambda h:'',
+        EnumChildWindows=lambda root,cb,arg:[cb(h,arg) for h in (30,40)]),raising=False)
+    assert bot._read_date_control(100)==(30,'28/11/2026')
