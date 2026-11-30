@@ -101,6 +101,11 @@ class ColaOperaciones:
         except Exception:self.log('No pudo guardarse el aviso al cliente. Revise la cola de avisos; no repita Polaris.')
 
     def _changed(self,ident):
+        try:
+            from .auditoria import registrar
+            job=self.store.get(ident)
+            if job:registrar(self.base,'COLA: '+job['tipo'],job['estado'],job.get('motivo',''),referencia=ident)
+        except Exception:pass
         try:self.on_event('trabajo',ident)
         except Exception:self.log('No se pudo actualizar la vista; el trabajo conserva su estado local.')
         if self.db:
@@ -248,6 +253,8 @@ class ColaOperaciones:
 
     def ejecutar_una(self):
         if not self._consumer.acquire(blocking=False):return False
+        from .auditoria import trabajo_actual, registrar
+        ctx=trabajo_actual.set('')
         job=None
         cerrar_sesion=False
         motivo_cierre=""
@@ -255,6 +262,7 @@ class ColaOperaciones:
             job=self.store.claim(production_allowed=self.cfg.get('app',{}).get('modo_prueba',True) is False)
             if not job:return False
             ident=job['id'];safe=job['seguro'];kind=job['tipo'];data=job['datos']
+            trabajo_actual.set(ident)
             cerrar_sesion=kind in {'FACTURA','ALTA'}
             motivo_cierre=kind
             self._changed(ident)
@@ -383,8 +391,10 @@ class ColaOperaciones:
                     except Exception as close_exc:
                         self._manual_pause=True
                         self.store.pause('Polaris no confirmó el cierre. Revisar sesión antes de continuar.')
+                        registrar(self.base,'POLARIS: cierre','ERROR',str(close_exc),error=type(close_exc).__name__)
                         self.log('No se pudo cerrar Polaris al terminar la solicitud: '+str(close_exc))
             finally:
+                trabajo_actual.reset(ctx)
                 self._consumer.release()
                 # Despierta inmediatamente el consumidor: una revisión individual
                 # no debe frenar solicitudes distintas que ya estén en cola.

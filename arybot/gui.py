@@ -254,6 +254,8 @@ class App:
         w=min(1260,max(900,root.winfo_screenwidth()-70)); h=min(820,max(620,root.winfo_screenheight()-90))
         self.root.geometry(f"{w}x{h}"); self.root.minsize(900,620)
         self.q=queue.Queue(); self.ui_events=queue.Queue(); self.worker=None; self._direct_busy=False; self._direct_frozen=[]
+        from .auditoria import instalar_logging
+        instalar_logging(BASE)
         self.diagnostico=Diagnostico(BASE)
         self._install_exception_hooks()
         self.cfgm=ConfigManager(BASE); self.cfg=self.cfgm.get()
@@ -377,6 +379,8 @@ class App:
         self.alertas_tab=AlertasTab(nb,self); nb.add(self.alertas_tab,text="Alertas internas")
         self.diagnostico_tab=DiagnosticoTab(nb,self); nb.add(self.diagnostico_tab,text="Diagnóstico")
         nb.add(self.tab_panel,text="Actividad del bot")
+        from .auditoria_gui import AuditoriaTab
+        self.auditoria_tab=AuditoriaTab(nb,self);nb.add(self.auditoria_tab,text="Logs y folios")
         self.groq_tab=GroqTab(nb,self); nb.add(self.groq_tab,text="Inteligencia artificial")
         self.native_tab=NativeTab(nb,self); nb.add(self.native_tab,text="Motor nativo")
         self.sql_tab=SqlTab(nb,self); nb.add(self.sql_tab,text="SQL Server")

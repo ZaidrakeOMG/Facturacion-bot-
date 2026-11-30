@@ -399,6 +399,12 @@ class PortalWSGI:
                 self.cola.log('Portal: resultado HTTP no confirmado. Revise Cola y avisos; no repita Polaris manualmente.')
             except Exception:
                 pass
+        path=environ.get('PATH_INFO','')
+        if path in {PREFIX+'/'+r for r in ('solicitudes','validar-ticket','validar-constancia','recepcion','estado','opciones')} and (code>=400 or path.endswith(('/solicitudes','/validar-ticket'))):
+            from .auditoria import registrar
+            registrar(getattr(self,'base','.'),'HTTP: '+path,
+                      'ERROR' if code>=400 else 'OK',
+                      data.get('error','') if isinstance(data,dict) else '',{'http':code})
         payload = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode('utf-8')
         headers += [('Content-Type', content_type), ('Content-Length', str(len(payload))),
                     ('Cache-Control', 'no-store, max-age=0'), ('Pragma', 'no-cache'),

@@ -54,6 +54,8 @@ class Diagnostico:
                     f.write(json.dumps(row, ensure_ascii=False)+'\n')
             except OSError:
                 pass
+        from .auditoria import registrar
+        registrar(self.base,etapa,estado,detalle,datos)
         return row
 
     def campo(self, campo, *, vacio=None, longitud=None, clase='', foco=None, visible=None, habilitado=None, etapa='CAMPO'):
@@ -148,6 +150,10 @@ class Diagnostico:
         try:self.last.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
         except OSError:pass
         self.evento(etapa,'ERROR' if error else 'CAPTURA_MANUAL',exc_text or 'Captura manual',{'id':ident})
+        if error:
+            from .auditoria import registrar
+            registrar(self.base,etapa,'EXCEPCION',exc_text,
+                      referencia=(contexto or {}).get('id_solicitud',''),error=type(error).__name__)
         if self.log:
             try:self.log('DIAGNÓSTICO '+ident+': '+(exc_text or 'captura manual guardada'))
             except Exception:pass
