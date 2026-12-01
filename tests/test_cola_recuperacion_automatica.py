@@ -51,3 +51,24 @@ def test_pausa_operador_no_se_salta(tmp_path):
     q.pausar()
     assert not q._recuperar_pantalla_automaticamente()
     bot.polaris_cerrado_verificado.assert_not_called()
+
+
+def test_plazo_cooperativo():
+    from arybot.plazo_operacion import plazo, comprobar_plazo, PlazoOperacionAgotado
+    token=plazo.set(0)
+    try:
+        with pytest.raises(PlazoOperacionAgotado):
+            comprobar_plazo()
+    finally:
+        plazo.reset(token)
+    comprobar_plazo()
+
+def test_reinicio_protege_activa_sin_repetir(tmp_path):
+    store=ColaLocal(tmp_path)
+    first,_=store.enqueue('FACTURA',{},source='Formulario',safe=False,clave='a')
+    store.resume()
+    store.claim()
+    store.recover()
+    assert store.get(first['id'])['riesgo_cfdi']==1
+    assert store.meta('recuperacion_automatica')=='incierta:'+first['id']
+    assert store.claim() is None
