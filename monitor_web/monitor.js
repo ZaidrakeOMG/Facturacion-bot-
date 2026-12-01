@@ -502,6 +502,14 @@
             }catch(e){result.textContent="No fue posible consultar el análisis.";}finally{analyze.disabled=false;}
           });actions.appendChild(analyze);
         }
+        if(r.captura || r.captura_existe){
+          const exact=incButton("Ver excepción original");
+          exact.addEventListener("click",async()=>{
+            if(!confirm("El error original puede contener datos fiscales. ¿Mostrar sólo en este monitor privado?"))return;
+            try{const d=await apiRead("/api/incidencia/detalle?id="+encodeURIComponent(r.id));item.appendChild(incText("p",d.etapa+" · "+d.error));exact.disabled=true;}
+            catch(e){item.appendChild(incText("p","Detalle privado no habilitado o no disponible."));}
+          });actions.appendChild(exact);
+        }
         if(r.captura){
           const show=incButton("Ver captura privada");
           show.addEventListener("click",()=>{
