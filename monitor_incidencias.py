@@ -66,7 +66,7 @@ def resumen(base, ident):
     detalle = detalle_seguro(raw) or "La excepción no coincide con una causa técnica específica del catálogo."
     p = archivo(carpeta(base, ident), "pantalla.png")
     disponible = p.is_file() and 0 < p.stat().st_size <= MAX_PNG
-    return {"id": ident, "fecha": ident[:8] + " " + ident[9:15],
+    return {"id": ident, "fecha": f"{ident[6:8]}/{ident[4:6]}/{ident[:4]} {ident[9:11]}:{ident[11:13]}:{ident[13:15]}",
             "referencia": ref[:12].upper() if REF.fullmatch(ref) else "",
             "fase": fase, "motivo": motivo, "detalle": detalle,
             "foco": foco, "captura_existe": disponible,
@@ -96,6 +96,12 @@ def listar(base, limit=60):
         if len(result) >= limit:
             break
     return result
+
+def detalle_privado(base, ident):
+    if not capturas_habilitadas(base):
+        raise ValueError("Evidencia privada deshabilitada")
+    obj = leer(base, ident)
+    return {"error": str(obj.get("error", ""))[:2000], "etapa": str(obj.get("etapa", ""))[:400]}
 
 def imagen(base, ident):
     if not resumen(base, ident)["captura"]:
