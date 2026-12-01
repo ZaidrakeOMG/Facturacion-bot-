@@ -153,6 +153,17 @@ class ColaLocal:
             comprobar = c.execute(
                 "SELECT valor FROM ajustes WHERE clave='pendiente_comprobar_polaris'").fetchone()
             auto=c.execute("SELECT valor FROM ajustes WHERE clave='recuperacion_automatica'").fetchone()
+            if not (auto and auto[0]) and not (comprobar and comprobar[0]=='1'):
+                # Adopt a previous abandoned operation, including older fiscal holds.
+                candidate=reserved if pending else (rows[0]['id'] if rows else '')
+                if candidate:
+                    job=c.execute("SELECT tipo,seguro,motivo FROM trabajos WHERE id=?",(candidate,)).fetchone()
+                    if rows or (job and any(v in (job['motivo'] or '').lower() for v in ('posible cfdi','posible alta','correo pendiente'))):
+                        if job and not job['seguro'] and job['tipo'] in ('FACTURA','ALTA'):
+                            c.execute("UPDATE trabajos SET riesgo_cfdi=1 WHERE id=?",(candidate,))
+                        self._set(c,'recuperacion_automatica','incierta:'+candidate)
+                        self._set(c,'bloqueo',candidate)
+                        auto=('incierta:'+candidate,)
             if pending or (comprobar and comprobar[0]=='1') or (auto and auto[0]):
                 self._set(c,'pausada','1')
                 self._set(c,'motivo_pausa','Confirma en Polaris que no hay un timbrado o envío anterior en curso.')
@@ -236,7 +247,9 @@ class ColaLocal:
         """Liberación atómica tras comprobar pantalla; conserva revisión y riesgo."""
         with self.connect(True) as c:
             meta=dict(c.execute('SELECT clave,valor FROM ajustes'))
-            if meta.get('recuperacion_automatica') != token:
+            if meta.get('recuperacion_automatica') != token or meta.get('pendiente_comprobar_polaris')=='1':
+                return False
+            if meta.get('motivo_pausa','').startswith('Pausada por el operador'):
                 return False
             _, ident=token.split(':',1)
             if meta.get('bloqueo','') not in ('',ident):
