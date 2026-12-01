@@ -300,11 +300,19 @@ class ColaOperaciones:
         job=None
         cerrar_sesion=False
         motivo_cierre=""
+        from .plazo_operacion import plazo
+        deadline_token=plazo.set(None)
         try:
             job=self.store.claim(production_allowed=self.cfg.get('app',{}).get('modo_prueba',True) is False)
             if not job:return False
             ident=job['id'];safe=job['seguro'];kind=job['tipo'];data=job['datos']
             trabajo_actual.set(ident)
+            # Límite de captura cooperativo, no un segundo consumidor de pantalla.
+            try:
+                seconds=max(120,min(1800,int(self.cfg.get('cola',{}).get('limite_operacion_segundos',480))))
+            except (ValueError,TypeError):
+                seconds=480
+            plazo.set(time.monotonic()+seconds)
             cerrar_sesion=kind in {'FACTURA','ALTA'}
             motivo_cierre=kind
             self._changed(ident)
@@ -313,6 +321,7 @@ class ColaOperaciones:
                 if not self.polaris:raise ColaError('El control de Polaris no está disponible en este equipo.')
                 if kind=='FACTURA':
                     result=self.polaris.invoice(como_solicitud(data),test_mode=safe)
+                    plazo.set(None)
                     if result=='PRUEBA_OK' and safe:
                         cerrar_sesion=False
                         self._finalizar_prueba_sin_bloquear(ident,'FACTURA',result)
@@ -329,11 +338,13 @@ class ColaOperaciones:
                     if job['accion']=='aceptar':
                         if self.cfg.get('app',{}).get('modo_prueba',True) is not False:raise ColaError('MODO SEGURO activo: no se pulsa Aceptar.')
                         result=self.alta.aceptar(sol,autorizado=True,inexistencia_revisada=True)
+                        plazo.set(None)
                         if not isinstance(result,dict) or not result.get('numero_cliente'):raise ColaError('No se confirmó el número de cliente. Revise Polaris; no se repite.')
                         self.store.finish(ident,'ALTA_CONFIRMADA',result=result,reason='Número de cliente confirmado en pantalla.')
                         self._notice(self.store.get(ident),'completada')
                     elif not safe:
                         result=self.alta.registrar(sol,autorizado=True)
+                        plazo.set(None)
                         if not isinstance(result,dict) or not result.get('numero_cliente'):
                             raise ColaError('No se confirmó el número de cliente. Revise Polaris; no se repite.')
                         self.store.finish(ident,'ALTA_CONFIRMADA',result=result,reason='Alta registrada y número de cliente confirmado en pantalla.')
@@ -341,6 +352,7 @@ class ColaOperaciones:
                     else:
                         cerrar_sesion=False
                         result=self.alta.preparar(sol)
+                        plazo.set(None)
                         self._finalizar_prueba_sin_bloquear(ident,'ALTA',result)
                 else:
                     cerrar_sesion=False
@@ -351,6 +363,7 @@ class ColaOperaciones:
                     self.store.finish(ident,'PRUEBA_PENDIENTE',result={'resultado':str(result)},hold=True,
                                       reason='Prueba concluida. Revise la pantalla y libere la revisión para continuar.')
             except Exception as exc:
+                plazo.set(None)
                 diag=getattr(self.polaris,'diag',None) if self.polaris else None
                 if diag:
                     try:diag.capturar(getattr(self.polaris,'etapa_alerta','COLA: error de operación'),exc,bot=self.polaris,
@@ -435,6 +448,7 @@ class ColaOperaciones:
                     self._notice(self.store.get(job['id']),'revision')
             raise
         finally:
+            plazo.reset(deadline_token)
             try:
                 if cerrar_sesion and self.polaris:
                     try:
