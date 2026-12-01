@@ -470,7 +470,7 @@
   const incPanel=document.createElement("article");
   incPanel.className="panel incident-evidence";
   const incTitle=document.createElement("h2");incTitle.textContent="Evidencia de errores · Polaris";
-  const incHelp=document.createElement("p");incHelp.className="panel-help";incHelp.textContent="Diagnósticos vinculados a una solicitud. Groq sólo analiza causas ajenas al foco/RDP y no recibe capturas ni datos fiscales.";
+  const incHelp=document.createElement("p");incHelp.className="panel-help";incHelp.textContent="Diagnósticos vinculados a una solicitud. Groq explica posibles causas, incluso errores de foco, sin recibir capturas ni datos fiscales.";
   const incRefresh=document.createElement("button");incRefresh.type="button";incRefresh.className="link-soft";incRefresh.textContent="Actualizar evidencia";
   const incList=document.createElement("div");incList.className="incident-list";
   incPanel.append(incTitle,incHelp,incRefresh,incList);
@@ -491,8 +491,8 @@
         const description=incText("p",r.detalle);
         const result=document.createElement("div");result.className="incident-analysis";
         const actions=document.createElement("div");actions.className="incident-actions";
-        if(r.foco){actions.appendChild(incText("span","Foco / escritorio: análisis Groq omitido.","panel-help"));}
-        else{
+        if(r.foco){actions.appendChild(incText("span","Foco / escritorio: causa RDP no confirmada.","panel-help"));}
+        {
           const analyze=incButton("Explicar con Groq");
           analyze.addEventListener("click",async()=>{
             analyze.disabled=true;result.textContent="Consultando Groq…";
@@ -502,7 +502,7 @@
             }catch(e){result.textContent="No fue posible consultar el análisis.";}finally{analyze.disabled=false;}
           });actions.appendChild(analyze);
         }
-        if(r.captura || r.captura_existe){
+        if(r.detalle_privado){
           const exact=incButton("Ver excepción original");
           exact.addEventListener("click",async()=>{
             if(!confirm("El error original puede contener datos fiscales. ¿Mostrar sólo en este monitor privado?"))return;
