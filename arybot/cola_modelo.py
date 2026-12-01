@@ -59,8 +59,8 @@ def resultado_facturacion(job):
     indicadores = ('posible cfdi', 'timbrado inciert', 'envio inciert',
                    'correo pendiente', 'posible factura', 'sin confirmar el cierre',
                    'cerró con una operación', 'cerro con una operacion')
-    if estado in ('REVISION_REQUERIDA', 'REVISION_CERRADA') and any(
-            termino in sin_acentos for termino in indicadores):
+    if estado in ('REVISION_REQUERIDA', 'REVISION_CERRADA') and (job.get('riesgo_cfdi') or any(
+            termino in sin_acentos for termino in indicadores)):
         return 'SIN CONFIRMAR', (motivo or 'Polaris no confirmó el resultado.') + (
             ' Comprueba el folio en Polaris antes de intentar emitirlo otra vez.')
     return 'NO', motivo or 'La factura no se completó; el bot continúa con la siguiente solicitud.'
