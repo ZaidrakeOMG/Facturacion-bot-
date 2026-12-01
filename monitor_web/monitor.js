@@ -99,6 +99,7 @@
     if (state.data && name === "solicitudes") renderTable();
     if(name==="folios") loadFolios();
     if(name==="logs") loadLogs();
+    if(name==="incidencias") loadIncidents();
     window.scrollTo({top: 0, behavior: reducedMotion ? "auto" : "smooth"});
   }
   for (const button of q("[data-view]")) button.addEventListener("click", () => openView(button.dataset.view));
@@ -462,7 +463,61 @@
   async function loadLogs(){if(logsBusy)return;logsBusy=true;try{const data=await apiRead("/api/logs");logsData=data.eventos||[];$("logs-error").hidden=true;renderLogs();}catch(e){$("logs-error").hidden=false;set("logs-error","No fue posible consultar los eventos.");}finally{logsBusy=false;}}
   $("logs-buscar").addEventListener("input",renderLogs);$("logs-filtro").addEventListener("change",renderLogs);
   $("selector-periodo").addEventListener("change",()=>{state.charts="";actualizar();});
-  $("btn-refresh").addEventListener("click",()=>{actualizar();if(state.currentView==="folios")loadFolios();if(state.currentView==="logs")loadLogs();});
+  $("btn-refresh").addEventListener("click",()=>{actualizar();if(state.currentView==="folios")loadFolios();if(state.currentView==="logs")loadLogs();if(state.currentView==="incidencias")loadIncidents();});
+
+  // Evidence panel shared by Astro and the fallback HTML.
+  let incBusy=false;
+  const incPanel=document.createElement("article");
+  incPanel.className="panel incident-evidence";
+  const incTitle=document.createElement("h2");incTitle.textContent="Evidencia de errores · Polaris";
+  const incHelp=document.createElement("p");incHelp.className="panel-help";incHelp.textContent="Diagnósticos vinculados a una solicitud. Groq sólo analiza causas ajenas al foco/RDP y no recibe capturas ni datos fiscales.";
+  const incRefresh=document.createElement("button");incRefresh.type="button";incRefresh.className="link-soft";incRefresh.textContent="Actualizar evidencia";
+  const incList=document.createElement("div");incList.className="incident-list";
+  incPanel.append(incTitle,incHelp,incRefresh,incList);
+  $("vista-incidencias").appendChild(incPanel);
+  function incText(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;}
+  function incButton(text){const b=document.createElement("button");b.type="button";b.className="link-soft";b.textContent=text;return b;}
+  async function loadIncidents(){
+    if(incBusy)return;incBusy=true;incRefresh.disabled=true;
+    try{
+      const data=await apiRead("/api/incidencias");
+      incList.replaceChildren();
+      const rows=data.incidencias||[];
+      if(!rows.length)incList.appendChild(incText("p","Sin diagnósticos vinculados disponibles."));
+      for(const r of rows){
+        const item=document.createElement("section");item.className="incident-item";
+        const heading=incText("h3",r.motivo+" · "+r.referencia);
+        const meta=incText("p",r.fecha+" · "+r.fase,"panel-help");
+        const description=incText("p",r.detalle);
+        const result=document.createElement("div");result.className="incident-analysis";
+        const actions=document.createElement("div");actions.className="incident-actions";
+        if(r.foco){actions.appendChild(incText("span","Foco / escritorio: análisis Groq omitido.","panel-help"));}
+        else{
+          const analyze=incButton("Explicar con Groq");
+          analyze.addEventListener("click",async()=>{
+            analyze.disabled=true;result.textContent="Consultando Groq…";
+            try{
+              const a=await apiRead("/api/incidencia/explicar?id="+encodeURIComponent(r.id));
+              result.replaceChildren(incText("strong",a.estado==="groq"?"Hipótesis de Groq (no confirmada)":"Análisis no disponible"),incText("p",a.resumen||"Sin respuesta"),incText("p",a.siguiente_paso||""));
+            }catch(e){result.textContent="No fue posible consultar el análisis.";}finally{analyze.disabled=false;}
+          });actions.appendChild(analyze);
+        }
+        if(r.captura){
+          const show=incButton("Ver captura privada");
+          show.addEventListener("click",()=>{
+            if(!confirm("La imagen original puede contener datos fiscales. ¿Mostrar sólo en este monitor privado?"))return;
+            const img=document.createElement("img");img.alt="Captura de Polaris al registrar el diagnóstico";img.className="incident-image";
+            img.src="/api/incidencia/captura?id="+encodeURIComponent(r.id);
+            img.addEventListener("error",()=>img.replaceWith(incText("p","Captura no disponible.")));
+            item.appendChild(img);show.disabled=true;
+          });actions.appendChild(show);
+        }else actions.appendChild(incText("span",r.captura_existe?"Captura local privada (visualización deshabilitada).":"No se guardó captura.","panel-help"));
+        item.append(heading,meta,description,actions,result);incList.appendChild(item);
+      }
+    }catch(e){incList.textContent="No fue posible consultar las incidencias.";}finally{incBusy=false;incRefresh.disabled=false;}
+  }
+  incRefresh.addEventListener("click",loadIncidents);
+
   openView("resumen");
   actualizar();
   window.setInterval(()=>{if(!document.hidden){actualizar();if(state.currentView==="logs")loadLogs();if(state.currentView==="folios")loadFolios();}},10000);

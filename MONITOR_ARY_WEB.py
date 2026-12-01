@@ -197,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+            "connect-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
         )
         self.end_headers()
         self.wfile.write(body)
@@ -231,6 +231,24 @@ class Handler(BaseHTTPRequestHandler):
                 ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8")
             return self._responder(200, body, "application/json; charset=utf-8")
+        if ruta in ("/api/incidencias", "/api/incidencia/captura", "/api/incidencia/explicar"):
+            from monitor_incidencias import listar, imagen, explicar
+            params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            try:
+                if ruta == "/api/incidencias":
+                    if params:
+                        raise ValueError()
+                    result = {"incidencias": listar(self.server.base)}
+                else:
+                    if set(params) != {"id"} or len(params["id"]) != 1:
+                        raise ValueError()
+                    ident = params["id"][0]
+                    if ruta.endswith("/captura"):
+                        return self._responder(200, imagen(self.server.base, ident), "image/png")
+                    result = explicar(self.server.base, ident)
+            except (OSError, ValueError, TypeError):
+                return self._error(404, "Evidencia no disponible.")
+            return self._responder(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
         if ruta in ("/api/folios","/api/logs"):
             from monitor_bitacora import folios,eventos
             params=parse_qs(urlsplit(self.path).query,keep_blank_values=True)
