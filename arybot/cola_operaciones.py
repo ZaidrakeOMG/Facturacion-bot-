@@ -453,6 +453,8 @@ class ColaOperaciones:
                 if cerrar_sesion and self.polaris:
                     try:
                         self.polaris.cerrar_polaris_tras_solicitud(motivo_cierre)
+                        if getattr(self.polaris,'polaris_cerrado_verificado',lambda:None)() is False:
+                            raise ColaError('El proceso de Polaris no ha terminado de cerrarse.')
                         if job and job['tipo']=='ALTA' and self.alta is not None:
                             self.alta.liberar()
                     except Exception as close_exc:
