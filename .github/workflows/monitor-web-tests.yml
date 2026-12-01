@@ -15,6 +15,15 @@ on:
       - 'tests/test_monitor_bitacora.py'
       - 'tests/test_monitor_ary_web.py'
       - '.github/workflows/monitor-web-tests.yml'
+      - 'monitor_incidencias.py'
+      - 'tests/test_monitor_incidencias.py'
+  pull_request:
+    paths:
+      - 'MONITOR_ARY_WEB.py'
+      - 'monitor_incidencias.py'
+      - 'monitor_web/**'
+      - 'tests/test_monitor_incidencias.py'
+      - '.github/workflows/monitor-web-tests.yml'
   workflow_dispatch:
 jobs:
   monitor:
@@ -25,7 +34,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Validar sintaxis
-        run: python -m py_compile MONITOR_ARY_WEB.py monitor_reportes.py arybot/dispositivo_origen.py
+        run: python -m py_compile MONITOR_ARY_WEB.py monitor_reportes.py monitor_incidencias.py arybot/dispositivo_origen.py
       - name: Pruebas de SQLite sin escritura ni datos fiscales
         run: |
           python -m unittest discover -s tests -p test_monitor_ary_web.py -v
@@ -34,6 +43,8 @@ jobs:
         run: node --check monitor_web/monitor.js
       - name: Bitácoras y privacidad
         run: python -m unittest discover -s tests -p test_monitor_bitacora.py -v
+      - name: Evidencia privada y Groq simulado
+        run: python -m unittest discover -s tests -p test_monitor_incidencias.py -v
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
