@@ -1483,6 +1483,31 @@ class PolarisBot:
         self.log("SESION: Polaris cerrado. La próxima solicitud lo abrirá desde cero.")
         return True
 
+    def polaris_cerrado_verificado(self):
+        """Comprobación conservadora de que no queda proceso/ventana fiscal."""
+        try:
+            import psutil
+            sid=self._session_id_pid(os.getpid())
+            if sid is None:
+                return False
+            if self._find_title(self.pcfg["ventana_principal_regex"]) or self._find_title(self.pcfg["ventana_login_regex"]) or self._invoice_window():
+                return False
+            for proc in psutil.process_iter(['pid','name']):
+                try:
+                    name=(proc.info.get('name') or '').casefold()
+                    if 'polaris' not in name:
+                        continue
+                    proc_sid=self._session_id_pid(proc.info['pid'])
+                    if proc_sid is None or proc_sid==sid:
+                        return False
+                except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                    continue
+                except psutil.AccessDenied:
+                    return False
+            return True
+        except Exception:
+            return False
+
     def pantalla_libre_para_nueva_solicitud(self):
         """Comprobación SOLO LECTURA para reanudar tras archivar historial.
 

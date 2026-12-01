@@ -41,6 +41,7 @@ class ColaOperaciones:
         self._operator_pause=False
         self._last_auto_probe=0.0
         self._auto_probe_reported=False
+        self._last_recovery_probe=0.0
         for job in recovered:self._notice(job,'revision')
         # Recupera un acuse que no alcanzó a persistirse después de encolar; UNIQUE evita duplicarlo.
         for job in self.store.list(10000):
@@ -96,6 +97,45 @@ class ColaOperaciones:
         self._wake.set()
         return True
 
+    def _recuperar_pantalla_automaticamente(self):
+        """No abandona un hilo vivo ni repite un folio. Sólo recupera la pantalla."""
+        token=self.store.meta('recuperacion_automatica')
+        if not token or self._operator_pause or self._manual_pause:
+            return False
+        now=time.monotonic()
+        if now-self._last_recovery_probe < 8.0:
+            return False
+        if not self._consumer.acquire(blocking=False):
+            return False
+        self._last_recovery_probe=now
+        try:
+            mode,ident=token.split(':',1)
+            if self.polaris is None or self.store.status().get('activa'):
+                return False
+            # Un posible timbrado/alta nunca se fuerza a cerrar. Si la aplicación
+            # ya terminó por sí sola, se libera el escritorio, no el folio.
+            if mode=='limpieza':
+                try:
+                    self.polaris.cerrar_polaris_tras_solicitud('RECUPERACION AUTOMATICA')
+                except Exception:
+                    pass
+            if self.polaris.polaris_cerrado_verificado() is not True:
+                return False
+            if self.alta is not None:
+                self.alta.liberar()
+            if self._operator_pause or self._manual_pause:
+                return False
+            if not self.store.finalizar_recuperacion(token):
+                return False
+            self.log('Polaris libre: se continúa con el siguiente trámite. El anterior conserva su resultado y no se repite.')
+            self._wake.set()
+            return True
+        except Exception as exc:
+            self.log('Recuperación de pantalla pendiente: '+str(exc))
+            return False
+        finally:
+            self._consumer.release()
+
     def _notice(self,job,event,reason=''):
         try:self.avisos.publicar(job,event,reason)
         except Exception:self.log('No pudo guardarse el aviso al cliente. Revise la cola de avisos; no repita Polaris.')
@@ -131,6 +171,7 @@ class ColaOperaciones:
                     'se cerró sin guardar: '+str(exc)+'. Comprueba la ventana antes de continuar.')
             self.store.finish(ident,'REVISION_REQUERIDA',result={'resultado':'PRUEBA_SIN_EMISION'},
                               hold=True,reason=motivo)
+            self.store.reservar_recuperacion(ident)
             self.log('No se pasó al siguiente cliente porque no pudo cerrarse la pantalla de prueba: '+str(exc))
             self._notice(self.store.get(ident),'revision')
             return False
@@ -207,6 +248,7 @@ class ColaOperaciones:
             while not self._stop.is_set():
                 try:
                     self._reactivar_automaticamente_tras_migracion()
+                    self._recuperar_pantalla_automaticamente()
                     if self.ejecutar_una():
                         continue
                 except Exception as exc:
@@ -352,12 +394,14 @@ class ColaOperaciones:
                     motivo_cierre='ERROR '+kind
                     reason=str(exc)
                 self.store.finish(ident,'REVISION_REQUERIDA',
-                                  hold=fiscal_incierto or alta_incierta,reason=reason,
+                                  hold=fiscal_incierto or alta_incierta,riesgo=fiscal_incierto or alta_incierta,reason=reason,
                                   result={'codigo_cliente': (CODIGO_SIN_REGIMEN if sin_regimen
                                                             else CODIGO_NO_REGISTRADO if no_registrado
                                                             else CODIGO_VERIFICACION_FISCAL)}
                                   if (sin_regimen or no_registrado or verificacion_fiscal)
                                      and not (fiscal_incierto or alta_incierta) else {})
+                if fiscal_incierto or alta_incierta:
+                    self.store.reservar_recuperacion(ident,incierta=True)
                 self._notice(self.store.get(ident), 'cliente_sin_regimen' if sin_regimen
                              else 'cliente_no_registrado' if no_registrado
                              else 'verificacion_fiscal' if verificacion_fiscal else 'revision')
@@ -374,13 +418,22 @@ class ColaOperaciones:
                 elif sin_regimen or no_registrado:
                     self.log(str(exc)+' Se avisó al cliente; las demás solicitudes pueden continuar.')
                 elif fiscal_incierto:
-                    self.log('Resultado fiscal incierto: Polaris sigue abierto y la cola '
-                             'queda pausada hasta liberar esta revisión; no se repetirá timbrado.')
+                    self.log('Resultado fiscal incierto: no se repite timbrado. Se comprobará automáticamente si Polaris termina y queda cerrado para continuar.')
                 else:
                     self.log('Error antes del timbrado: solicitud a revisión. '
                              'Las demás solicitudes pueden continuar tras limpiar Polaris.')
             self._changed(ident)
             return True
+        except Exception as exc:
+            if job:
+                current=self.store.get(job['id'])
+                if current and current['estado']=='EJECUTANDO':
+                    cerrar_sesion=False
+                    self.store.finish(job['id'],'REVISION_REQUERIDA',hold=True,
+                                      riesgo=not job['seguro'],reason='Resultado incierto por error del coordinador. No se repite la operación.')
+                    self.store.reservar_recuperacion(job['id'],incierta=True)
+                    self._notice(self.store.get(job['id']),'revision')
+            raise
         finally:
             try:
                 if cerrar_sesion and self.polaris:
@@ -389,8 +442,10 @@ class ColaOperaciones:
                         if job and job['tipo']=='ALTA' and self.alta is not None:
                             self.alta.liberar()
                     except Exception as close_exc:
-                        self._manual_pause=True
-                        self.store.pause('Polaris no confirmó el cierre. Revisar sesión antes de continuar.')
+                        if job:
+                            self.store.reservar_recuperacion(job['id'])
+                        else:
+                            self.store.pause('Polaris no confirmó el cierre. Revisar sesión antes de continuar.')
                         registrar(self.base,'POLARIS: cierre','ERROR',str(close_exc),error=type(close_exc).__name__)
                         self.log('No se pudo cerrar Polaris al terminar la solicitud: '+str(close_exc))
             finally:
