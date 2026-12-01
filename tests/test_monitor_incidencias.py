@@ -15,11 +15,12 @@ class IncidenciasTest(unittest.TestCase):
         self.folder.mkdir(parents=True)
     def write(self,error):
         (self.folder/"diagnostico.json").write_text(json.dumps({"id":self.ident,"error":error,"etapa":"FACTURACION: preparar Polaris","contexto":{"id_solicitud":"abcdef123456","correo":"secret@example.com"}}),encoding="utf8")
-    def test_foco_no_groq(self):
+    def test_foco_no_confirma_rdp(self):
         self.write("Polaris no quedó en primer plano")
         with patch.object(m,"ask") as ask:
-            self.assertEqual(m.explicar(self.base,self.ident)["estado"],"omitido")
-            ask.assert_not_called()
+            ask.return_value.data={"resumen":"Hipótesis de foco","siguiente_paso":"Verificar escritorio","requiere_revision":True}
+            self.assertEqual(m.explicar(self.base,self.ident)["estado"],"groq")
+            self.assertIn("no demuestra que RDP sea la causa",ask.call_args.args[1])
     def test_privacidad(self):
         self.write("Fecha no coincide secret@example.com")
         with patch.object(m,"ask") as ask:
