@@ -69,7 +69,7 @@ def resumen(base, ident):
     return {"id": ident, "fecha": f"{ident[6:8]}/{ident[4:6]}/{ident[:4]} {ident[9:11]}:{ident[11:13]}:{ident[13:15]}",
             "referencia": ref[:12].upper() if REF.fullmatch(ref) else "",
             "fase": fase, "motivo": motivo, "detalle": detalle,
-            "foco": foco, "captura_existe": disponible,
+            "foco": foco, "detalle_privado": capturas_habilitadas(base), "captura_existe": disponible,
             "captura": disponible and capturas_habilitadas(base)}
 
 def listar(base, limit=60):
@@ -115,10 +115,8 @@ def imagen(base, ident):
 
 def explicar(base, ident):
     row = resumen(base, ident)
-    if row["foco"]:
-        return {"estado": "omitido", "resumen": "Incidencia de pantalla o foco; no se envía a Groq.", "siguiente_paso": "Revisar la sesión interactiva de Windows.", "requiere_revision": True}
     # All input values below are generated from fixed local categories, not raw logs.
-    evidence = "Fase: " + row["fase"] + "\nCategoría: " + row["motivo"] + "\nObservación: " + row["detalle"] + "\nExplica solamente una hipótesis; no se conoce el resultado del CFDI. Indica qué verificar, sin afirmar hechos no observados."
+    evidence = "Fase: " + row["fase"] + "\nCategoría: " + row["motivo"] + "\nObservación: " + row["detalle"] + "\nExplica solamente una hipótesis; no se conoce el resultado del CFDI. Indica qué verificar, sin afirmar hechos no observados. Un fallo de foco por sí solo no demuestra que RDP sea la causa."
     if not _lock.acquire(blocking=False):
         return {"estado": "ocupado", "resumen": "Hay otro análisis en curso."}
     try:
