@@ -128,6 +128,8 @@ class PolarisBot:
         return p
 
     def _enum(self):
+        from .plazo_operacion import comprobar_plazo
+        comprobar_plazo()
         out=[]
         def cb(h,_):
             try:
@@ -239,6 +241,8 @@ class PolarisBot:
         l,t,r,b=win32gui.GetWindowRect(h); return Rect(l,t,r,b)
 
     def _activate(self,h, maximize=False):
+        from .plazo_operacion import comprobar_plazo
+        comprobar_plazo()
         if not h: return
         try:
             if win32gui.IsIconic(h): win32gui.ShowWindow(h,win32con.SW_RESTORE)
@@ -248,9 +252,13 @@ class PolarisBot:
         finally: time.sleep(.35)
 
     def _click_rel(self,h,pt,wait=.25):
+        from .plazo_operacion import comprobar_plazo
+        comprobar_plazo()
         r=self._rect(h); x=r.left+int(r.width*pt[0]); y=r.top+int(r.height*pt[1]); pyautogui.click(x,y); time.sleep(wait); return x,y
 
     def _paste(self,text,clear=True):
+        from .plazo_operacion import comprobar_plazo
+        comprobar_plazo()
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard(); win32clipboard.SetClipboardText(str(text),win32con.CF_UNICODETEXT)
@@ -259,6 +267,8 @@ class PolarisBot:
         pyautogui.hotkey("ctrl","v"); time.sleep(.18)
 
     def _copy_current(self):
+        from .plazo_operacion import comprobar_plazo
+        comprobar_plazo()
         pyautogui.hotkey("ctrl","a"); pyautogui.hotkey("ctrl","c"); time.sleep(.2)
         try:
             win32clipboard.OpenClipboard()
@@ -2579,6 +2589,8 @@ class PolarisBot:
         quiet_since = None
         last_progress = None
         while time.monotonic() < deadline:
+            from .plazo_operacion import comprobar_plazo
+            comprobar_plazo()
             dialogs = final._dialogos(main, {main, dlg})
             if any(state == 'AVISO' for _, state in dialogs):
                 raise PolarisError("Polaris mostró un aviso durante el envío. "
@@ -2704,6 +2716,8 @@ class PolarisBot:
                 self.log("MODO SEGURO: folio agregado correctamente. NO se presionó el Aceptar final y NO se timbró.")
                 return "PRUEBA_OK"
 
+            from .plazo_operacion import comprobar_plazo
+            comprobar_plazo()
             self.etapa_alerta="TIMBRADO: Aceptar factura"
             self.log("FINAL 1/4: pulsando Aceptar final para timbrar CFDI.")
             self._assert_point_inside_window(inv,self.FACTURA["aceptar"],"aceptar_final")
