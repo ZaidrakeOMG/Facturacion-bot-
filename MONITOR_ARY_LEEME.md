@@ -98,3 +98,15 @@ python MONITOR_ARY_WEB.py
 ```
 
 En esa modalidad abre `http://127.0.0.1:8787` desde la misma máquina. No uses el monitor como sustituto de la verificación del estado real de Polaris.
+
+## Reuniones internas y HTTPS
+El menú Reuniones y el aviso de los martes (America/Monterrey) no modifican la cola ni Polaris. Sin hora definida, el aviso se muestra todo el martes. No comprueba si la reunión está en vivo ni envía notificaciones cuando el navegador está cerrado.
+
+En la VM, como administrador, ejecutar:
+    powershell -NoProfile -File .\CONFIGURAR_REUNION_ARY.ps1
+Introducir URL Meet, teléfono, PIN y URL de más números. La configuración no se sube a Git y se sirve detrás de autenticación. Si cambia la sala, repetir el script. Restringir la entrada en Meet a participantes autorizados.
+
+Para HTTPS en la IP privada 10.20.20.182, usar certificado de CA corporativa confiable con SAN IP:10.20.20.182 o un dominio corporativo con DNS interno y certificado válido para ese nombre (ACME DNS-01, por ejemplo). Obtener certificado/cadena y clave PEM fuera del repositorio; la clave debe estar sin contraseña para el arranque automatizado y protegida mediante ACL.
+    powershell -NoProfile -File .\INSTALAR_MONITOR_ARY.ps1 -CertificadoPem C:\ARY-TLS\fullchain.pem -ClavePem C:\ARY-TLS\key.pem
+Sustituir las rutas por las reales. Verificar confianza de CA y coincidencia de IP/nombre desde cada equipo. El mismo puerto pasa a HTTPS, sin HTTP alterno. No se emite un certificado desde Git. Renovar antes del vencimiento y repetir la instalación. No publicar el puerto a Internet. Reinicia solo la tarea del monitor.
+Para Astro ejecutar ACTUALIZAR_MONITOR_ASTRO.ps1 tras actualizar el código. La interfaz está implementada en el JS y CSS compartidos con el fallback.
