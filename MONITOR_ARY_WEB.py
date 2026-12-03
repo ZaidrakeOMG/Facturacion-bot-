@@ -16,6 +16,8 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 import secrets
 import sqlite3
+import re
+import ssl
 import time
 
 
@@ -182,6 +184,32 @@ def instantanea(db_path=DB, periodo="all"):
         salida["mensaje"] = "No fue posible leer la cola en este momento."
     return salida
 
+def cargar_reunion(base):
+    """Read local configuration only, with a strict Meet URL allowlist."""
+    vacio = {"configurada": False}
+    try:
+        path = Path(base) / "data" / "monitor_reunion.json"
+        if path.stat().st_size > 4096:
+            return vacio
+        d = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(d, dict):
+            return vacio
+        url = d.get("url", "")
+        if not isinstance(url, str) or not re.fullmatch(r"https://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}", url):
+            return vacio
+        phone, pin, more = (d.get(k, "") for k in ("phone", "pin", "more"))
+        if not isinstance(phone, str) or not re.fullmatch(r"[+0-9 ()-]{0,40}", phone):
+            phone = ""
+        if not isinstance(pin, str) or not re.fullmatch(r"[0-9 #]{0,32}", pin):
+            pin = ""
+        code = url.rsplit("/", 1)[-1]
+        if not isinstance(more, str) or not re.fullmatch(r"https://tel\.meet/" + re.escape(code) + r"(\?hs=\d+)?", more):
+            more = ""
+        return {"configurada": True, "url": url, "phone": phone, "pin": pin if phone else "", "more": more}
+    except (OSError, ValueError):
+        return vacio
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ARY-Monitor"
     sys_version = ""
@@ -221,6 +249,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if ruta == "/api/reunion":
+            if urlsplit(self.path).query:
+                return self._error(400, "Consulta no válida.")
+            return self._responder(200, json.dumps(cargar_reunion(self.server.base)).encode("utf-8"),
+                                   "application/json; charset=utf-8")
         if ruta == "/api/estado":
             params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
             periodos = params.get("periodo", ["30"])
@@ -308,7 +341,11 @@ def main():
                         help="Red de origen permitida, por ejemplo 10.20.0.0/16.")
     parser.add_argument("--crear-clave", action="store_true")
     parser.add_argument("--cambiar-clave", action="store_true", help="Pedir nueva contrasena sin mostrarla ni guardarla en GitHub.")
+    parser.add_argument("--tls-cert", help="Certificado PEM con cadena, fuera de Git.")
+    parser.add_argument("--tls-key", help="Clave PEM local con permisos restringidos.")
     args = parser.parse_args()
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("HTTPS requiere ambos archivos: certificado y clave.")
     base = Path(args.base).resolve()
     clave_path = base / "data" / "monitor_web_clave.txt"
     if args.crear_clave:
@@ -325,11 +362,18 @@ def main():
     if not (base / "monitor_web" / "index.html").exists():
         parser.error("Falta monitor_web/index.html.")
     key = obtener_clave(clave_path)
+    context = None
+    if args.tls_cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(args.tls_cert, args.tls_key)
     with Server((args.host, args.port), Handler) as server:
+        if context:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
         server.base = base
         server.clave = key
         server.redes_permitidas = networks
-        print("ARY Monitor solo lectura: " + args.host + ":" + str(args.port), flush=True)
+        print("ARY Monitor solo lectura: " + ("https://" if context else "http://") + args.host + ":" + str(args.port), flush=True)
         server.serve_forever(poll_interval=0.5)
 
 
