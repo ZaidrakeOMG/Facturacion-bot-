@@ -28,7 +28,8 @@
     incidencias: ["Incidencias", "Análisis de motivos.", "Identifica por qué no se completaron trámites y cuáles requieren revisión."],
     operacion: ["Cola y sistema", "Operación en tiempo real.", "Cola, avisos y actividad persistida en la VM, sin controlar Polaris."],
     folios: ["Bitácora de folios", "Historial de tickets.", "Trazabilidad de cada intento de facturación."],
-    logs: ["Logs técnicos", "Diagnóstico operativo.", "Identifica la etapa, el evento y la referencia de cada solicitud."]
+    logs: ["Logs técnicos", "Diagnóstico operativo.", "Identifica la etapa, el evento y la referencia de cada solicitud."],
+    reuniones: ["Reuniones", "Reuniones del equipo.", "Acceso a la sala semanal de Google Meet."]
   };
 
   function fecha(epoch, full=false) {
@@ -99,8 +100,52 @@
     if (state.data && name === "solicitudes") renderTable();
     if(name==="folios") loadFolios();
     if(name==="logs") loadLogs();
+    if(name==="reuniones") loadMeeting();
     window.scrollTo({top: 0, behavior: reducedMotion ? "auto" : "smooth"});
   }
+
+  const meetNav=document.createElement("button");
+  meetNav.className="nav-link";meetNav.type="button";meetNav.dataset.view="reuniones";
+  meetNav.innerHTML='<span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg></span><span class="nav-title">Reuniones</span><span class="nav-count" id="meet-nav" hidden>Hoy</span>';
+  document.querySelector(".nav").append(meetNav);
+  const meeting=document.createElement("section");
+  meeting.className="view";meeting.id="vista-reuniones";meeting.hidden=true;meeting.setAttribute("aria-label","Reuniones del equipo");
+  meeting.innerHTML='<article class="panel meeting-panel"><p class="section-tag">COMUNICACIÓN INTERNA · GOOGLE MEET</p><h2>Reunión semanal ARY</h2><p class="panel-help">Cada martes · Hora por confirmar · Torreón</p><div class="meeting-date"><span>PRÓXIMO MARTES</span><h2 id="meet-next">—</h2><p id="meet-today" role="status"></p></div><p id="meet-status" role="status">Cargando sala privada…</p><div id="meet-details" hidden><div class="meeting-actions"><a class="meeting-action" id="meet-join" target="_blank" rel="noopener noreferrer">Unirme a Google Meet</a><a id="meet-more" target="_blank" rel="noopener noreferrer" hidden>Más números telefónicos</a></div><div id="meet-phone-box" hidden><strong>Acceso telefónico</strong><p id="meet-phone"></p><p id="meet-pin"></p></div></div><p class="panel-help">Recordatorio semanal; no confirma que haya una llamada en curso. Google Meet controla el acceso.</p></article>';
+  document.querySelector("main.main").append(meeting);
+  const reminder=document.createElement("aside");
+  reminder.className="meeting-banner";reminder.hidden=true;reminder.setAttribute("aria-live","polite");
+  reminder.innerHTML='<div><strong>Hoy es martes · Reunión del equipo</strong><p>Consulta la sala y confirma la hora con el organizador.</p></div><button class="meeting-action" type="button" data-goto="reuniones">Ver reunión</button>';
+  $("vista-resumen").before(reminder);
+  function meetingReminder(now=new Date()){
+    const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Monterrey",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+    const n=k=>Number(parts.find(x=>x.type===k).value);
+    const d=new Date(Date.UTC(n("year"),n("month")-1,n("day")));
+    const today=d.getUTCDay()===2;
+    d.setUTCDate(d.getUTCDate()+(2-d.getUTCDay()+7)%7);
+    set("meet-next",new Intl.DateTimeFormat("es-MX",{timeZone:"UTC",weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(d));
+    set("meet-today",today?"Hoy corresponde la reunión semanal.":"Reunión sugerida para el próximo martes.");
+    reminder.hidden=!today;$("meet-nav").hidden=!today;
+  }
+  let meetingBusy=false;
+  async function loadMeeting(){
+    if(meetingBusy)return;meetingBusy=true;
+    $("meet-details").hidden=true;
+    try{
+      const d=await apiRead("/api/reunion");
+      if(!d.configurada){set("meet-status","Sala aún no configurada por el administrador.");return;}
+      if(!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(d.url))throw Error("URL");
+      $("meet-join").href=d.url;
+      const more=typeof d.more==="string"&&/^https:\/\/tel\.meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}(\?hs=\d+)?$/.test(d.more);
+      $("meet-more").hidden=!more;
+      if(more)$("meet-more").href=d.more;else $("meet-more").removeAttribute("href");
+      $("meet-phone-box").hidden=!d.phone;
+      set("meet-phone",d.phone||"");set("meet-pin",d.pin?"PIN: "+d.pin:"");
+      set("meet-status","Sala habitual del equipo");$("meet-details").hidden=false;
+    }catch(e){set("meet-status","No fue posible consultar la sala. Abre Reuniones nuevamente.");}
+    finally{meetingBusy=false;}
+  }
+  meetingReminder();window.setInterval(meetingReminder,60000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)meetingReminder();});
   for (const button of q("[data-view]")) button.addEventListener("click", () => openView(button.dataset.view));
   for (const button of q("[data-goto]")) button.addEventListener("click", () => openView(button.dataset.goto));
   $("btn-collapse").addEventListener("click", () => {
