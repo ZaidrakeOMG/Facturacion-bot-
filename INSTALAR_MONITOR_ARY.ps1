@@ -5,7 +5,9 @@ No inicia/cierra Polaris, no modifica la cola y no altera el bot.
 #>
 param(
     [string]$IP = '10.20.20.182',
-    [int]$Puerto = 8787
+    [int]$Puerto = 8787,
+    [string]$CertificadoPem = '',
+    [string]$ClavePem = ''
 )
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,6 +57,22 @@ if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar la clave de acceso.' }
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo restringir el archivo de clave mediante ACL.' }
 
 $arguments = ('-u "{0}" --base "{1}" --host {2} --port {3} --red 10.20.0.0/16 --red 127.0.0.0/8' -f $script, $raiz, $IP, $Puerto)
+if ([bool]$CertificadoPem -ne [bool]$ClavePem) { throw 'HTTPS requiere certificado y clave PEM.' }
+$scheme = 'http'
+if ($CertificadoPem) {
+    $cert = (Resolve-Path -LiteralPath $CertificadoPem).Path
+    $priv = (Resolve-Path -LiteralPath $ClavePem).Path
+    if ($cert.Contains('"') -or $priv.Contains('"')) { throw 'Ruta TLS invalida.' }
+    & icacls.exe $priv '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudo proteger la clave TLS.' }
+    & $python -c 'import ssl,sys; c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(sys.argv[1],sys.argv[2])' $cert $priv
+    if ($LASTEXITCODE -ne 0) { throw 'Certificado o clave TLS invalidos.' }
+    $arguments += (' --tls-cert "{0}" --tls-key "{1}"' -f $cert, $priv)
+    $scheme = 'https'
+} elseif (Get-ScheduledTask -TaskName $nombreTarea -ErrorAction SilentlyContinue) {
+    $existing = Get-ScheduledTask -TaskName $nombreTarea
+    if ($existing.Actions.Arguments -match '--tls-cert') { throw 'La tarea ya usa HTTPS. Proporciona certificado y clave para reinstalar; no se degradara a HTTP.' }
+}
 $accion = New-ScheduledTaskAction -Execute $python -Argument $arguments -WorkingDirectory $raiz
 $disparador = New-ScheduledTaskTrigger -AtStartup
 $config = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
@@ -64,14 +82,15 @@ Register-ScheduledTask -TaskName $nombreTarea -Action $accion -Trigger $disparad
 $old = Get-NetFirewallRule -Name $nombreFirewall -ErrorAction SilentlyContinue
 if ($old) { $old | Remove-NetFirewallRule }
 New-NetFirewallRule -Name $nombreFirewall -DisplayName 'ARY Monitor web - LAN 10.20 solamente' -Direction Inbound -Protocol TCP -LocalPort $Puerto -LocalAddress $IP -RemoteAddress '10.20.0.0/16' -Profile Domain,Private -Action Allow | Out-Null
+Stop-ScheduledTask -TaskName $nombreTarea -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName $nombreTarea
 
 Write-Host ''
 Write-Host 'MONITOR INSTALADO COMO TAREA DE ARRANQUE DE WINDOWS'
-Write-Host ('URL para la red 10.20: http://' + $IP + ':' + $Puerto)
+Write-Host ('URL para la red 10.20: ' + $scheme + '://' + $IP + ':' + $Puerto)
 Write-Host 'Usuario: ary'
 Write-Host ('Clave: consulta este archivo LOCALMENTE en la VM: ' + $clave)
-Write-Host 'ADVERTENCIA: HTTP no cifra contrasenas. Usar solo en la VLAN/VPN de confianza.'
+if ($scheme -eq 'http') { Write-Warning 'HTTP no cifra contrasenas. Configura HTTPS antes de ingresar credenciales.' } else { Write-Host 'HTTPS habilitado. Verifica nombre/IP y confianza del certificado en cada equipo.' }
 Write-Host 'Para Internet o redes sin confianza, se requiere HTTPS con proxy y acceso privado.'
 Write-Host 'Esta tarea monitorea la cola: no inicia Polaris ni puede facturar por si sola.'
 Write-Host ''
