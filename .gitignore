@@ -22,3 +22,8 @@ __pycache__/
 *.sqlite-shm
 data/monitor_web_clave.txt
 data/cola_operaciones.sqlite3
+
+# Reuniones y certificados locales
+data/monitor_reunion.json
+*.crt
+*.cer
