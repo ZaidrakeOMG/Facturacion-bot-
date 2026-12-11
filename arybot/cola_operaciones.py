@@ -322,6 +322,13 @@ class ColaOperaciones:
                     self.log('Folio ya facturado/procesado. Se cerró la solicitud y se avisó al cliente; no se reintentó el timbrado.')
                     self._changed(ident)
                     return True
+                if kind=='FACTURA' and not safe:
+                    try:
+                        from .evidencia_factura import guardar
+                        if not guardar(self.base,ident,getattr(self.polaris,'etapa_alerta','FACTURACION'),self.polaris):
+                            self.log('Evidencia privada no disponible: no se confirmó una ventana de Polaris capturable.')
+                    except Exception:
+                        self.log('No se pudo guardar la evidencia privada. La solicitud conserva su estado de revisión.')
                 step=getattr(self.polaris,'etapa_alerta','Operación de pantalla')
                 if not isinstance(step,str):step='Operación de pantalla'
                 sin_regimen=(kind=='FACTURA' and isinstance(exc,ClienteSinRegimenError)
