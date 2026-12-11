@@ -2488,11 +2488,11 @@ class PolarisBot:
             return ""
 
     def _send_dialog_estable(self, main, inv, email):
-        """Envío del CFDI sin sobrescribir destinatarios registrados en Polaris.
+        """Envío del CFDI únicamente al correo confirmado de la solicitud.
 
         El Aceptar de timbrado ya se pulsó antes de entrar; no se vuelve a intentar.
         """
-        from .factura_final import PantallaFinalFactura, FinalFacturaError
+        from .factura_final import PantallaFinalFactura, FinalFacturaError, validar_correo
         from .dialogos_cfdi import PROGRESOS
         final = PantallaFinalFactura(self)
         try:
@@ -2508,36 +2508,21 @@ class PolarisBot:
         self._assert_point_inside_window(dlg, self.ENVIO["correo_radio"], "enviar_por_correo")
         self._click_rel(dlg, self.ENVIO["correo_radio"], wait=.35)
 
-        self.etapa_alerta = "ENVIO_CORREO: conservar destinatario de Polaris"
-        # Polaris ya trae el correo registrado al abrir esta pantalla. NO
-        # enfocar, hacer clic, Ctrl+A, Ctrl+C, pegar ni cambiar el campo.
-        # Los métodos de consulta leen el editor directamente, sin interacción.
+        self.etapa_alerta = "ENVIO_CORREO: sustituir y confirmar destinatario"
         try:
-            current = final.leer_correo_precargado_sin_tocar(dlg)
+            email = validar_correo(email)
+            final._guard(main, dlg)
+            field = final._email_control(dlg)
+            final._correo(main, dlg, field, email)
+            final._guard(main, dlg)
+            if final._email_control(dlg) != field or final.leer_correo_precargado_sin_tocar(dlg) != email:
+                raise FinalFacturaError("El correo de la solicitud no quedó confirmado antes de enviar.")
         except FinalFacturaError as exc:
             raise PolarisError(str(exc)) from exc
-
-        if not current:
-            # La factura ya puede estar timbrada. Es preferible que el operador
-            # revise un correo vacío a sobrescribir uno que VCL no pudo exponer.
-            raise PolarisError(
-                "No se confirmó un correo ya capturado en Polaris. "
-                "No se tocó el campo ni se pulsó Aceptar de envío. "
-                "Revisa el CFDI sin volver a timbrar la factura.")
-        if any(char in current for char in ("\r", "\n", "\x00")):
-            raise PolarisError(
-                "El correo precargado contiene caracteres de control. "
-                "No se modificó ni se pulsó Aceptar de envío.")
-        if "@" not in current or len(current) > 254:
-            raise PolarisError(
-                "El correo registrado en Polaris no parece válido. "
-                "No se modificó ni se pulsó Aceptar de envío.")
-
         self.diag.evento('ENVIO_CORREO: destinatario', 'OK',
-                         'Correo precargado conservado sin interacción',
-                         {'vacio': False, 'longitud': len(current)})
-        self.log("FINAL 3/4: correo precargado en Polaris; NO se toca. "
-                 "Solo se seleccionó Enviar por Correo.")
+                         'Correo de solicitud sustituido y confirmado',
+                         {'vacio': False, 'longitud': len(email)})
+        self.log("FINAL 3/4: correo de solicitud sustituido y confirmado; sin mostrar su valor.")
 
         # Conservar selección actual de XML y PDF; el flujo de timbrado no se repite.
         self.etapa_alerta = "ENVIO_CORREO: Aceptar envío"

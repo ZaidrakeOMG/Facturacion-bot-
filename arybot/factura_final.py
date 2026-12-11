@@ -382,32 +382,27 @@ class PantallaFinalFactura:
         return ''
 
     def _correo(self, main, dlg, h, email):
-        """Conserva el correo existente; sólo captura el del formulario si está vacío."""
-        current = self._leer_correo_actual(main, dlg, h)
-        if current:
-            # El usuario indicó que Polaris puede traer el correo fiscal/registrado del cliente.
-            # No se reemplaza con el correo del portal si ya existe uno.
-            try:
-                validar_correo(current)
-            except FinalFacturaError as e:
-                raise FinalFacturaError('Polaris ya tiene un correo capturado, pero no parece válido. '
-                    'No se reemplazó automáticamente; revisa el destinatario antes de enviar.') from e
-            self.b.log('FINAL 3/4: Polaris ya tiene correo del cliente; se conserva sin sobrescribir.')
-            return current
-
-        # Sólo cuando el campo está realmente vacío se usa el correo de la solicitud.
+        """Reemplaza siempre el destinatario del diálogo, no el padrón de clientes."""
         email = validar_correo(email)
+        self._guard(main, dlg)
+        if self._email_control(dlg) != h:
+            raise FinalFacturaError('Cambió el control de correo. No se pulsó Aceptar de envío.')
         from .factura_captura import CapturaFactura
         if self._captura_correo is None:
             self._captura_correo=CapturaFactura(self.b,texto=self.texto,
                 reloj=self.reloj,dormir=self.dormir)
         try:
-            self.b.log('FINAL 3/4: correo vacío en Polaris; capturando el correo de la solicitud.')
+            self.b.log('FINAL 3/4: sustituyendo el correo por el de la solicitud.')
+            # CapturaFactura valida el texto antes de borrar, verifica foco,
+            # selecciona todo, borra, escribe, sale del campo y confirma lectura.
             self._captura_correo.escribir(dlg,h,'correo',email)
+            self._guard(main, dlg)
+            if self._email_control(dlg) != h:
+                raise FinalFacturaError('Cambió el control de correo.')
+            current = self.leer_correo_precargado_sin_tocar(dlg)
         except Exception as e:
-            raise FinalFacturaError('No se confirmó el correo después de salir del campo. '
-                'La factura puede estar emitida; revisa el envío sin volver a timbrar. '+str(e)) from e
-        current = self._leer_correo_actual(main, dlg, h)
+            raise FinalFacturaError('No se confirmó el correo de la solicitud. '
+                'No se pulsó Aceptar de envío. Revisa el CFDI sin volver a timbrar.') from e
         if current != email:
             raise FinalFacturaError('El correo de la solicitud no quedó confirmado en Polaris. '
                 'No se pulsó Aceptar de envío.')
@@ -430,7 +425,10 @@ class PantallaFinalFactura:
         # Se releen inmediatamente antes del tramo irreversible.
         if not all(self._checked(h) for h in (radio, xml, pdf)):
             raise FinalFacturaError('Cambió la selección de envío; no se pulsó Aceptar.')
-        current = self._leer_correo_actual(main, dlg, field)
+        self._guard(main, dlg)
+        if self._email_control(dlg) != field:
+            raise FinalFacturaError('Cambió el campo de correo antes de enviar.')
+        current = self.leer_correo_precargado_sin_tocar(dlg)
         if not current:
             raise FinalFacturaError('El campo de correo quedó vacío antes de enviar. No se pulsó Aceptar.')
         if current != destino:
