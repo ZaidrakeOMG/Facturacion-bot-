@@ -27,8 +27,21 @@ def captura_polaris(bot):
         return None
     # No capturar pantallas de acceso ni ventanas que no sean de facturación.
     title = bot._norm(win.GetWindowText(fg) or '')
-    if not any(x in title for x in ('FACTURACION','ENVIO','AVISO','ERROR','ADVERTENCIA','MENSAJE','CONFIRMACION','INFORMACION')):
-        return None
+    conocido=any(x in title for x in ('FACTURACION','ENVIO','AVISO','ERROR','ADVERTENCIA','MENSAJE','CONFIRMACION','INFORMACION'))
+    # Los MessageBox de Polaris pueden tener título vacío. Exigir propietario
+    # del mismo proceso; descartar editores (p. ej. diálogos de contraseña).
+    if not conocido:
+        if bot._class_name(fg)!='#32770' or title:
+            return None
+        owner=win.GetWindow(fg,4)  # GW_OWNER
+        if not owner or not bot._same_polaris_process(main,owner):
+            return None
+        children=[]
+        win.EnumChildWindows(fg,lambda h,_:children.append(h) or True,None)
+        if any(any(k in bot._class_name(h).upper() for k in ('EDIT','COMBO','MEMO')) for h in children):
+            return None
+        if not any('BUTTON' in bot._class_name(h).upper() for h in children):
+            return None
     l,t,r,b = win.GetWindowRect(fg)
     sw,sh = polaris.pyautogui.size()
     if l < 0 or t < 0 or r > sw or b > sh or r <= l or b <= t:
