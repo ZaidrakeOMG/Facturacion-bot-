@@ -153,6 +153,15 @@ def final_bot(monkeypatch, current, progress=None):
         def _esperar_envio(self, main, inv):
             return 300
 
+        def _guard(self, main, dlg):
+            pass
+
+        def _email_control(self, dlg):
+            return 555
+
+        def _correo(self, main, dlg, field, email):
+            return self.bot._correo_writer(main, dlg, field, email)
+
         def leer_correo_precargado_sin_tocar(self, dlg):
             return self.bot._correo_pasivo_mock()
 
@@ -169,6 +178,7 @@ def final_bot(monkeypatch, current, progress=None):
     b._click_rel = Mock()
     b._copy_current_fresh = Mock()
     b._correo_pasivo_mock = Mock(side_effect=current)
+    b._correo_writer = Mock()
     b._window_exists_visible = Mock(return_value=False)
     b._captura_factura = Mock()
     b._screenshot_error = Mock()
@@ -176,33 +186,36 @@ def final_bot(monkeypatch, current, progress=None):
     return b, clock
 
 
-def test_correo_precargado_con_acento_no_se_reemplaza(monkeypatch):
-    b, clock = final_bot(monkeypatch, ['aux.administración@ejemplo.com'])
+def test_correo_precargado_se_reemplaza_por_solicitud(monkeypatch):
+    b, clock = final_bot(monkeypatch, ['portal@example.com'])
     assert b._send_dialog_estable(1, 2, 'portal@example.com') == 'ENVIO_SOLICITADO'
-    b._captura_factura.assert_not_called()
-    b._copy_current_fresh.assert_not_called()
+    b._correo_writer.assert_called_once_with(1, 300, 555, 'portal@example.com')
     b._correo_pasivo_mock.assert_called_once_with()
     assert [c.args[1] for c in b._click_rel.call_args_list] == [
-        b.ENVIO['correo_radio'], b.ENVIO['aceptar']]  # jamás clic en correo
+        b.ENVIO['correo_radio'], b.ENVIO['aceptar']]
     assert clock.now() >= 15
-    assert b.etapa_alerta == 'ENVIO_CORREO: comprobar cierre y actividad'
 
 
-def test_correo_vacio_detiene_envio_sin_tocar_campo_tras_timbrado(monkeypatch):
-    email = 'portal@example.com'
-    b, clock = final_bot(monkeypatch, [''])
-    with pytest.raises(polaris.PolarisError, match='No se confirmó un correo'):
-        b._send_dialog_estable(1, 2, email)
-    b._captura_factura.assert_not_called()
-    b._copy_current_fresh.assert_not_called()
-    assert [c.args[1] for c in b._click_rel.call_args_list] == [
-        b.ENVIO['correo_radio']]  # no Aceptar ni escritura ciega
+def test_correo_no_confirmado_detiene_envio(monkeypatch):
+    b, clock = final_bot(monkeypatch, ['antiguo@example.com'])
+    with pytest.raises(polaris.PolarisError, match='no quedó confirmado'):
+        b._send_dialog_estable(1, 2, 'portal@example.com')
+    b._correo_writer.assert_called_once()
+    assert [c.args[1] for c in b._click_rel.call_args_list] == [b.ENVIO['correo_radio']]
+
+
+def test_escritura_fallida_no_acepta_envio(monkeypatch):
+    b, clock = final_bot(monkeypatch, [])
+    b._correo_writer.side_effect = factura_final.FinalFacturaError('No se confirmó el correo')
+    with pytest.raises(polaris.PolarisError):
+        b._send_dialog_estable(1, 2, 'portal@example.com')
+    assert b._click_rel.call_count == 1
 
 
 def test_progreso_de_correo_reinicia_espera_de_seguridad(monkeypatch):
     def progress(t):
         return [(901, 'PROGRESO_CORREO')] if t < 12 else []
-    b, clock = final_bot(monkeypatch, ['cliente@example.com'], progress)
+    b, clock = final_bot(monkeypatch, ['portal@example.com'], progress)
     assert b._send_dialog_estable(1, 2, 'portal@example.com') == 'ENVIO_SOLICITADO'
     assert clock.now() >= 27  # progreso hasta el segundo 12, luego 15 silenciosos
     assert b._click_rel.call_count == 2
@@ -210,7 +223,7 @@ def test_progreso_de_correo_reinicia_espera_de_seguridad(monkeypatch):
 
 def test_aviso_despues_del_timbrado_no_es_exito(monkeypatch):
     b, clock = final_bot(
-        monkeypatch, ['cliente@example.com'], lambda _: [(901, 'AVISO')])
+        monkeypatch, ['portal@example.com'], lambda _: [(901, 'AVISO')])
     with pytest.raises(polaris.PolarisError, match='aviso'):
         b._send_dialog_estable(1, 2, 'portal@example.com')
     assert b._click_rel.call_count == 2  # un radio y un único Aceptar
