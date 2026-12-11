@@ -67,6 +67,21 @@ def es_candidato(clase: str) -> bool:
     return not any(k in (clase or '').upper() for k in CONTROL_CLASES)
 
 
+def es_confirmacion_correo_nuevo(controles):
+    """Coincidencia estricta del texto y los dos botones de Polaris."""
+    items = tuple(controles)
+    if any(es_campo(c.clase) for c in items):
+        return False
+    botones = [c for c in items if es_boton(c.clase)]
+    if sorted(normalizar(c.texto) for c in botones) != ['NO', 'SI']:
+        return False
+    if not all(c.habilitado for c in botones):
+        return False
+    labels = [normalizar(c.texto) for c in items if not es_boton(c.clase) and c.texto.strip()]
+    esperado = 'ELCORREOELECTRONICODELCLIENTECAMBIODESEACONSERVARELCORREONUEVO'
+    return ''.join(labels) == esperado
+
+
 def clasificar_dialogo(clase: str, titulo: str,
                        controles: Iterable[ControlDialogo]) -> str:
     """Devuelve OTRA, AVISO o una etapa PROGRESO_*, nunca éxito.
@@ -78,6 +93,8 @@ def clasificar_dialogo(clase: str, titulo: str,
     if not es_candidato(clase):
         return 'OTRA'
     items = tuple(controles)
+    if es_confirmacion_correo_nuevo(items):
+        return 'AVISO'
     title = normalizar(titulo)
     captions = [title]
     for c in items:
