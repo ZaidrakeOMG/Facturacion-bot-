@@ -168,6 +168,9 @@ def final_bot(monkeypatch, current, progress=None):
         def _dialogos(self, main, allowed):
             return progress(clock.now())
 
+        def confirmar_correo_nuevo(self, main, windows):
+            return self.bot._confirmar_correo_mock(main, windows)
+
     monkeypatch.setattr(factura_final, 'PantallaFinalFactura', FakeFinal)
     b = object.__new__(polaris.PolarisBot)
     b.pcfg = {'espera_post_envio': 15, 'espera_envio': 45}
@@ -179,6 +182,7 @@ def final_bot(monkeypatch, current, progress=None):
     b._copy_current_fresh = Mock()
     b._correo_pasivo_mock = Mock(side_effect=current)
     b._correo_writer = Mock()
+    b._confirmar_correo_mock = Mock(return_value=False)
     b._window_exists_visible = Mock(return_value=False)
     b._captura_factura = Mock()
     b._screenshot_error = Mock()
@@ -1178,3 +1182,33 @@ def test_archivo_no_marca_timbrado_no_intentado_como_incierto(tmp_path):
     new,_=store.enqueue('FACTURA',job['datos'],source='Portal web',safe=False,
                         clave=job['clave'])
     assert new['id']!=job['id']
+
+
+def test_aviso_conservar_correo_se_confirma_una_vez(monkeypatch):
+    b, clock = final_bot(monkeypatch, ['portal@example.com'],
+                         lambda t: [(901, 'AVISO')] if t < 3 else [])
+    def confirmar(main, windows):
+        clock.sleep(4)
+        return True
+    b._confirmar_correo_mock.side_effect = confirmar
+    assert b._send_dialog_estable(1, 2, 'portal@example.com') == 'ENVIO_SOLICITADO'
+    b._confirmar_correo_mock.assert_called_once_with(1, [(901, 'AVISO')])
+    assert b._click_rel.call_count == 2
+
+def test_aviso_repetido_no_se_confirma_dos_veces(monkeypatch):
+    b, clock = final_bot(monkeypatch, ['portal@example.com'], lambda _: [(901, 'AVISO')])
+    b._confirmar_correo_mock.return_value = True
+    with pytest.raises(polaris.PolarisError, match='aviso'):
+        b._send_dialog_estable(1, 2, 'portal@example.com')
+    b._confirmar_correo_mock.assert_called_once()
+    assert b._click_rel.call_count == 2
+
+def test_texto_exacto_confirmacion_correo():
+    from arybot.dialogos_cfdi import ControlDialogo, es_confirmacion_correo_nuevo, clasificar_dialogo
+    msg = ControlDialogo('Static', 'El correo electrónico del cliente cambió, ¿Desea conservar el correo nuevo?')
+    botones = [ControlDialogo('Button', '&Sí'), ControlDialogo('Button', 'No')]
+    assert es_confirmacion_correo_nuevo([msg, *botones])
+    assert clasificar_dialogo('#32770', '', [msg, *botones]) == 'AVISO'
+    assert not es_confirmacion_correo_nuevo([ControlDialogo('Static','¿Desea cancelar la factura?'), *botones])
+    assert not es_confirmacion_correo_nuevo([msg, *botones, ControlDialogo('Static','Error')])
+    assert not es_confirmacion_correo_nuevo([msg, *botones, ControlDialogo('Button','Sí')])

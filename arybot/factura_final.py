@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .dialogos_cfdi import (ControlDialogo, PROGRESOS, clasificar_dialogo,
-                            es_candidato, es_campo)
+                            es_candidato, es_campo, es_confirmacion_correo_nuevo)
 
 
 class FinalFacturaError(RuntimeError):
@@ -219,6 +219,35 @@ class PantallaFinalFactura:
             if state != 'OTRA':
                 result.append((h, state))
         return result
+
+    def confirmar_correo_nuevo(self, main, windows):
+        """Sólo después de verificar el nuevo destinatario y solicitar el envío."""
+        avisos = [h for h, state in windows if state == 'AVISO']
+        if len(avisos) != 1:
+            return False
+        h = avisos[0]
+        if self.win.GetForegroundWindow() != h or not self.b._same_polaris_process(main, h):
+            return False
+        self._guard(main, h)
+        controls = []
+        for child in self._children(h):
+            cls = self.b._class_name(child)
+            controls.append(ControlDialogo(cls, '' if es_campo(cls) else
+                (self.win.GetWindowText(child) or ''), bool(self.win.IsWindowEnabled(child))))
+        if not es_confirmacion_correo_nuevo(controls):
+            return False
+        yes = self._named(h, 'Sí')
+        self._produccion()
+        if self.win.GetForegroundWindow() != h:
+            raise FinalFacturaError('Cambió el aviso de correo antes de confirmar.')
+        self.b.log('FINAL: confirmación de conservar el correo nuevo; pulsando Sí una sola vez.')
+        self._click(main, h, yes)
+        end = self.reloj() + 5
+        while self.reloj() < end:
+            if not self.b._window_exists_visible(h):
+                return True
+            self.dormir(.2)
+        raise FinalFacturaError('No se cerró la confirmación de correo nuevo. No se repite Sí ni Aceptar.')
 
     def _aviso(self, main, allowed):
         # Antes del Aceptar inicial, un progreso pendiente TAMBIÉN bloquea:
@@ -448,9 +477,15 @@ class PantallaFinalFactura:
         end = self.reloj() + send_wait + post_wait
         quiet_since = None
         quiet_logged = False
+        correo_confirmado = False
         while self.reloj() < end:
             windows = self._dialogos(main, {main, dlg})
             if any(state == 'AVISO' for _, state in windows):
+                if not correo_confirmado and self.confirmar_correo_nuevo(main, windows):
+                    correo_confirmado = True
+                    quiet_since = None
+                    quiet_logged = False
+                    continue
                 self._registrar_espera('CORREO', 'AVISO')
                 raise FinalFacturaError('Polaris mostró un aviso durante el envío. '
                     'La factura puede estar emitida; no se repetirá el correo ni el timbrado automáticamente.')
