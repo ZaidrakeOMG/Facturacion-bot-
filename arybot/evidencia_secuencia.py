@@ -16,6 +16,7 @@ MAX_BYTES=8*1024*1024
 MAX_FRAMES=20
 KEEP_DAYS=30
 KEEP_COUNT=100
+_CAPTURE_LOCK=threading.Lock()
 
 def ruta(base):
     return Path(base)/'data'/'evidencias_secuencia.sqlite3'
@@ -83,6 +84,7 @@ class Secuencia:
         return self
     def muestra(self):
         if self.stop_event.is_set():return
+        if not _CAPTURE_LOCK.acquire(blocking=False):return
         try:
             stage=_stage(self.bot)
             if not _safe_stage(stage):return
@@ -96,6 +98,8 @@ class Secuencia:
                     while self.frames and now-self.frames[0][0]>20:self.frames.popleft()
         except Exception:
             pass
+        finally:
+            _CAPTURE_LOCK.release()
     def _loop(self):
         while not self.stop_event.is_set():
             self.muestra()
@@ -107,7 +111,7 @@ class Secuencia:
         with self.lock:
             return list(self.frames)
 
-def guardar_fallo(base,ident,etapa,frames):
+def guardar_fallo(base,ident,etapa,frames,*,elapsed=0):
     # Reuse the existing final PNG when available, without another screen read.
     from .evidencia_factura import ruta as ruta_png
     from .auditoria import etapa_segura
@@ -118,7 +122,7 @@ def guardar_fallo(base,ident,etapa,frames):
             with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as c:
                 row=c.execute('SELECT png FROM evidencia WHERE solicitud=?',(ident,)).fetchone()
             if row and row[0]:
-                frames=list(frames)+[((frames[-1][0]+1) if frames else 0,'FALLO: '+etapa,row[0])]
+                frames=list(frames)+[(max(elapsed,frames[-1][0]) if frames else elapsed,'FALLO: '+etapa,row[0])]
         except sqlite3.Error:
             pass
     return persistir(base,ident,etapa,frames[-MAX_FRAMES:])
