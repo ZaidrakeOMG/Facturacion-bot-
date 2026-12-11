@@ -2538,9 +2538,15 @@ class PolarisBot:
         deadline = time.monotonic() + send_wait + post_wait
         quiet_since = None
         last_progress = None
+        correo_confirmado = False
         while time.monotonic() < deadline:
             dialogs = final._dialogos(main, {main, dlg})
             if any(state == 'AVISO' for _, state in dialogs):
+                if not correo_confirmado and final.confirmar_correo_nuevo(main, dialogs):
+                    correo_confirmado = True
+                    quiet_since = None
+                    last_progress = None
+                    continue
                 raise PolarisError("Polaris mostró un aviso durante el envío. "
                                    "La factura puede estar timbrada: no repetirla.")
             progress = next((state for _, state in dialogs if state in PROGRESOS), None)
