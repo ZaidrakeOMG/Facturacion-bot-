@@ -283,6 +283,7 @@ class ColaOperaciones:
                         except Exception:
                             self.log('No se pudo iniciar el muestreo privado de Polaris.')
                     result=self.polaris.invoice(como_solicitud(data),test_mode=safe)
+                    if secuencia is not None:secuencia.detener()
                     if result=='PRUEBA_OK' and safe:
                         cerrar_sesion=False
                         self._finalizar_prueba_sin_bloquear(ident,'FACTURA',result)
