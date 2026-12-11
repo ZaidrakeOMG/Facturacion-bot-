@@ -35,7 +35,7 @@ def folios(path, *, buscar="", grupo="todos", offset=0, limit=100):
             dev=d.get("dispositivo_origen")
             if r["origen"]!="Portal web" or dev not in ("telefono","computadora","tableta"):dev="no_identificado"
             date=str(d.get("fecha_ticket") or "")
-            rows.append({"referencia":ref,"folio":folio,"estacion":station,"estado":label,
+            rows.append({"id_solicitud":str(r["id"]).lower() if re.fullmatch(r"[A-Fa-f0-9]{32}",str(r["id"])) else "", "referencia":ref,"folio":folio,"estacion":station,"estado":label,
                          "grupo":group,"motivo":reason,"dispositivo":dev,
                          "fecha_ticket":date if re.fullmatch(r"\d{4}-\d{2}-\d{2}",date) else "",
                          "creado":r["creado"],"actualizado":r["actualizado"],"archivado":bool(r["archivado"])})
