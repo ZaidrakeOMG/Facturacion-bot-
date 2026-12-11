@@ -22,3 +22,7 @@ __pycache__/
 *.sqlite-shm
 data/monitor_web_clave.txt
 data/cola_operaciones.sqlite3
+
+# Evidencias privadas: nunca versionar ni publicar
+/data/evidencias_facturacion.sqlite3*
+/logs/diagnosticos/
