@@ -329,6 +329,12 @@ class ColaOperaciones:
                             self.log('Evidencia privada no disponible: no se confirmó una ventana de Polaris capturable.')
                     except Exception:
                         self.log('No se pudo guardar la evidencia privada. La solicitud conserva su estado de revisión.')
+                if kind=='FACTURA' and not safe:
+                    try:
+                        from .evidencia_sql import publicar_solicitud
+                        publicar_solicitud(self.base,ident,getattr(self.polaris,'etapa_alerta','FACTURACION'))
+                    except Exception:
+                        self.log('SQL ARY_SISTEMA: evidencia no sincronizada; se conserva el registro local.')
                 step=getattr(self.polaris,'etapa_alerta','Operación de pantalla')
                 if not isinstance(step,str):step='Operación de pantalla'
                 sin_regimen=(kind=='FACTURA' and isinstance(exc,ClienteSinRegimenError)
