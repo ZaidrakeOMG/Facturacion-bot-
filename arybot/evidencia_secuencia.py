@@ -101,15 +101,15 @@ class Secuencia:
         finally:
             _CAPTURE_LOCK.release()
     def _loop(self):
-        while not self.stop_event.is_set():
+        while not self.stop_event.wait(1):
             self.muestra()
-            self.stop_event.wait(1)
     def detener(self):
         self.stop_event.set()
         # No join: a blocked screenshot must never stall the billing queue.
         # In-flight captures cannot enter the sealed buffer after this point.
         with self.lock:
-            return list(self.frames)
+            now=self.clock()-self.start
+            return [frame for frame in self.frames if now-frame[0]<=20]
 
 def guardar_fallo(base,ident,etapa,frames,*,elapsed=0):
     # Reuse the existing final PNG when available, without another screen read.
