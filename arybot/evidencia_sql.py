@@ -24,6 +24,17 @@ BEGIN
   CONSTRAINT CK_BotFacturacionEvidencias_Png CHECK (Png IS NULL OR DATALENGTH(Png)<=8388608)
  );
 END;
+IF OBJECT_ID(N'dbo.BotFacturacionSecuencias',N'U') IS NULL
+BEGIN
+ CREATE TABLE dbo.BotFacturacionSecuencias(
+  SolicitudId varchar(80) NOT NULL PRIMARY KEY,
+  FechaUtc datetime2(3) NOT NULL,
+  Etapa nvarchar(120) NOT NULL,
+  Cuadros int NOT NULL,
+  Gif varbinary(max) NOT NULL,
+  CONSTRAINT CK_BotFacturacionSecuencias_Gif CHECK (DATALENGTH(Gif)<=8388608 AND Cuadros BETWEEN 1 AND 20)
+ );
+END;
 """
 def _vault():
     from keyring.backends.Windows import WinVaultKeyring
@@ -94,6 +105,26 @@ ELSE
  INSERT dbo.BotFacturacionEvidencias(SolicitudId,FechaUtc,Etapa,Estado,Png) VALUES(?,?,?,?,?);
 """,ident.lower(),int(raw is not None),stamp,etapa_segura(etapa),binary,ident.lower(),
             ident.lower(),stamp,etapa_segura(etapa),"CAPTURADA" if raw is not None else "SIN_CAPTURA",binary)
+        conn.commit()
+
+def guardar_secuencia_sql(ident,etapa,cuadros,raw,fecha):
+    if not re.fullmatch(r'[A-Fa-f0-9]{32}',str(ident)) or not 1<=cuadros<=20:
+        raise ValueError('Secuencia inválida')
+    if not raw.startswith((b'GIF87a',b'GIF89a')) or len(raw)>MAX_BYTES:
+        raise ValueError('GIF inválido')
+    from .auditoria import etapa_segura
+    import pyodbc
+    stamp=fecha.astimezone(timezone.utc).replace(tzinfo=None) if fecha.tzinfo else fecha
+    with conectar() as conn:
+        cur=conn.cursor()
+        cur.execute("""
+SET XACT_ABORT ON;
+IF NOT EXISTS(SELECT 1 FROM dbo.BotFacturacionSecuencias WITH(UPDLOCK,HOLDLOCK) WHERE SolicitudId=?)
+ INSERT dbo.BotFacturacionSecuencias(SolicitudId,FechaUtc,Etapa,Cuadros,Gif) VALUES(?,?,?,?,?);
+DELETE FROM dbo.BotFacturacionSecuencias WHERE FechaUtc<DATEADD(day,-30,SYSUTCDATETIME());
+WITH excedentes AS (SELECT SolicitudId,ROW_NUMBER() OVER(ORDER BY FechaUtc DESC,SolicitudId DESC) AS n FROM dbo.BotFacturacionSecuencias)
+DELETE FROM excedentes WHERE n>100;
+""",ident.lower(),ident.lower(),stamp,etapa_segura(etapa),cuadros,pyodbc.Binary(raw))
         conn.commit()
 
 def publicar_solicitud(base,ident,etapa):

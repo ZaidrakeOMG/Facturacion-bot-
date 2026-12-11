@@ -34,7 +34,7 @@ class ColaOperaciones:
                 recovered=[]  # No reenviar avisos de solicitudes archivadas
         self.avisos=avisos or AvisosCliente(base,cfg,self.store,log,on_event=self.on_event)
         self._stop=threading.Event();self._wake=threading.Event();self._consumer=threading.Lock()
-        self._lifecycle=threading.RLock();self.thread=None
+        self._lifecycle=threading.RLock();self.thread=None;self._clip_publisher=None
         # La pausa manual pertenece únicamente a esta ejecución del programa.
         # No se hereda de cierres anteriores ni de cuadros de diálogo.
         self._manual_pause=bool(self.store.meta('pendiente_comprobar_polaris')=='1')
@@ -193,6 +193,10 @@ class ColaOperaciones:
         self.avisos.iniciar()
         if self.thread and self.thread.is_alive():return
         self._stop.clear()
+        if self._clip_publisher is None or not self._clip_publisher.is_alive():
+            from .evidencia_secuencia import publicar_pendientes
+            self._clip_publisher=threading.Thread(target=publicar_pendientes,args=(self.base,self._stop,self.log),daemon=True,name='ARY-evidencia-SQL')
+            self._clip_publisher.start()
 
         # Si quedó una pausa SOLO por archivar el historial, reanudar
         # automáticamente cuando la pantalla real de Polaris esté libre.
@@ -258,6 +262,7 @@ class ColaOperaciones:
         job=None
         cerrar_sesion=False
         motivo_cierre=""
+        secuencia=None
         try:
             job=self.store.claim(production_allowed=self.cfg.get('app',{}).get('modo_prueba',True) is False)
             if not job:return False
@@ -270,7 +275,15 @@ class ColaOperaciones:
             try:
                 if not self.polaris:raise ColaError('El control de Polaris no está disponible en este equipo.')
                 if kind=='FACTURA':
+                    if not safe:
+                        try:
+                            from .evidencia_secuencia import Secuencia
+                            secuencia=Secuencia(self.polaris)
+                            secuencia.iniciar()
+                        except Exception:
+                            self.log('No se pudo iniciar el muestreo privado de Polaris.')
                     result=self.polaris.invoice(como_solicitud(data),test_mode=safe)
+                    if secuencia is not None:secuencia.detener()
                     if result=='PRUEBA_OK' and safe:
                         cerrar_sesion=False
                         self._finalizar_prueba_sin_bloquear(ident,'FACTURA',result)
@@ -309,6 +322,10 @@ class ColaOperaciones:
                     self.store.finish(ident,'PRUEBA_PENDIENTE',result={'resultado':str(result)},hold=True,
                                       reason='Prueba concluida. Revise la pantalla y libere la revisión para continuar.')
             except Exception as exc:
+                cuadros=[]
+                if secuencia is not None:
+                    try:cuadros=secuencia.detener()
+                    except Exception:pass
                 diag=getattr(self.polaris,'diag',None) if self.polaris else None
                 if diag:
                     try:diag.capturar(getattr(self.polaris,'etapa_alerta','COLA: error de operación'),exc,bot=self.polaris,
@@ -330,6 +347,12 @@ class ColaOperaciones:
                     except Exception:
                         self.log('No se pudo guardar la evidencia privada. La solicitud conserva su estado de revisión.')
                 if kind=='FACTURA' and not safe:
+                    try:
+                        from .evidencia_secuencia import guardar_fallo
+                        if not guardar_fallo(self.base,ident,getattr(self.polaris,'etapa_alerta','FACTURACION'),cuadros,elapsed=(secuencia.clock()-secuencia.start if secuencia else 0)):
+                            self.log('No se obtuvo secuencia privada de Polaris; consulta el motivo registrado.')
+                    except Exception:
+                        self.log('No se pudo guardar la secuencia privada; el estado fiscal no cambia.')
                     try:
                         from .evidencia_sql import publicar_solicitud
                         publicar_solicitud(self.base,ident,getattr(self.polaris,'etapa_alerta','FACTURACION'))
@@ -395,6 +418,9 @@ class ColaOperaciones:
             self._changed(ident)
             return True
         finally:
+            if secuencia is not None:
+                try:secuencia.detener()
+                except Exception:pass
             try:
                 if cerrar_sesion and self.polaris:
                     try:
