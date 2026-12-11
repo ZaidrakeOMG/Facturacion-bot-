@@ -96,6 +96,17 @@ ELSE
             ident.lower(),stamp,etapa_segura(etapa),"CAPTURADA" if raw is not None else "SIN_CAPTURA",binary)
         conn.commit()
 
+def publicar_solicitud(base,ident,etapa):
+    path=Path(base)/"data"/"evidencias_facturacion.sqlite3"
+    row=None
+    if path.is_file():
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as conn:
+            row=conn.execute("SELECT fecha,etapa,png FROM evidencia WHERE solicitud=?",(ident,)).fetchone()
+    if row:
+        guardar_sql(ident,row[1],row[2],datetime.fromisoformat(row[0]))
+    else:
+        guardar_sql(ident,etapa,None)
+
 def sincronizar_local(base):
     path=Path(base)/"data"/"evidencias_facturacion.sqlite3"
     if not path.is_file():
