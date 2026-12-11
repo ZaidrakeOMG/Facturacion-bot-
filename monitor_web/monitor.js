@@ -430,7 +430,12 @@
       cell(tr,r.folio,"mono");cell(tr,r.estacion);cell(tr,r.fecha_ticket||"—");
       const badge=document.createElement("span");badge.className="badge "+(["si","no","pendiente","revision"].includes(r.grupo)?r.grupo:"revision");badge.textContent=r.estado;decorateBadge(badge);
       cell(tr,"").appendChild(badge);cell(tr,deviceLabel(r.dispositivo));cell(tr,r.motivo);
-      cell(tr,r.referencia,"mono");cell(tr,r.archivado?"Sí":"No");body.appendChild(tr);
+      const refCell=cell(tr,r.referencia,"mono");
+      if(["no","revision"].includes(r.grupo)&&/^[A-Z0-9_-]{12}$/i.test(r.referencia||"")){
+        const link=document.createElement("a");link.href="/api/evidencia?ref="+encodeURIComponent(r.referencia);
+        link.target="_blank";link.rel="noopener noreferrer";link.textContent="Consultar captura";refCell.appendChild(document.createElement("br"));refCell.appendChild(link);
+      }
+      cell(tr,r.archivado?"Sí":"No");body.appendChild(tr);
     }
     set("folios-total",fmt(folioData.total)+" registros");
     set("folio-page","Página "+(Math.floor(folioOffset/100)+1)+" · "+fmt(folioData.total)+" intentos");
