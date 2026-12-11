@@ -70,13 +70,20 @@ def _consulta(base, ref, incluir_png=False):
     if not re.fullmatch(r'[A-Z0-9_-]{12}',ref):
         return None
     path = ruta(base)
-    if not path.is_file():
+    queue = Path(base) / 'data' / 'cola_operaciones.sqlite3'
+    if not path.is_file() or not queue.is_file():
+        return None
+    # Resolve the short public reference against ALL real invoice jobs, not
+    # only rows with evidence. A collision must never display another job.
+    with closing(sqlite3.connect(queue.resolve().as_uri()+'?mode=ro',uri=True,timeout=3)) as c:
+        jobs = c.execute("SELECT id FROM trabajos WHERE tipo='FACTURA' AND seguro=0 AND upper(substr(id,1,12))=? LIMIT 2",(ref,)).fetchall()
+    if len(jobs)!=1:
         return None
     cols = 'solicitud,fecha,etapa'+(',png' if incluir_png else '')
     with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=3)) as c:
         c.execute('PRAGMA query_only=ON')
-        rows = c.execute('SELECT '+cols+" FROM evidencia WHERE upper(substr(solicitud,1,12))=? AND julianday(fecha)>=julianday('now',?) LIMIT 2",
-                         (ref,'-'+str(KEEP_DAYS)+' days')).fetchall()
+        rows = c.execute('SELECT '+cols+" FROM evidencia WHERE solicitud=? AND julianday(fecha)>=julianday('now',?) LIMIT 2",
+                         (jobs[0][0],'-'+str(KEEP_DAYS)+' days')).fetchall()
     return rows[0] if len(rows)==1 else None
 
 def leer(base, ref):
