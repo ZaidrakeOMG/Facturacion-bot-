@@ -292,6 +292,7 @@ class ColaOperaciones:
                         self._notice(self.store.get(ident),'completada')
                     else:raise ColaError('Resultado de facturación no reconocido. No se repite el intento.')
                 elif kind=='ALTA':
+                    if self.polaris is not None:self.polaris.etapa_alerta='ALTA: validar datos antes de abrir Polaris'
                     if self.alta is None:raise ColaError('El módulo de alta no está disponible.')
                     sol=AltaCliente.crear(data['estacion'],data['rfc'],data['idcif'],data.get('telefono',''),data['correo'],
                                            razon_social=data.get('razon_social',''),
@@ -387,6 +388,9 @@ class ColaOperaciones:
                 else:
                     motivo_cierre='ERROR '+kind
                     reason=str(exc)
+                if kind=='ALTA':
+                    from .auditoria import etapa_segura
+                    reason=etapa_segura(step)+' | '+reason
                 self.store.finish(ident,'REVISION_REQUERIDA',
                                   hold=fiscal_incierto or alta_incierta,reason=reason,
                                   result={'codigo_cliente': (CODIGO_SIN_REGIMEN if sin_regimen
