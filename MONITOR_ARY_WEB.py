@@ -221,6 +221,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if ruta == "/api/evidencia":
+            from arybot.evidencia_factura import leer
+            params=parse_qs(urlsplit(self.path).query,keep_blank_values=True)
+            refs=params.get("ref",[])
+            if set(params)!={"ref"} or len(refs)!=1:
+                return self._error(400,"Referencia no válida.")
+            try:
+                raw=leer(self.server.base,refs[0])
+            except (OSError,sqlite3.Error):
+                return self._error(503,"Evidencia temporalmente no disponible.")
+            if raw is None:
+                return self._error(404,"Sin evidencia disponible para esta referencia.")
+            return self._responder(200,raw,"image/png")
         if ruta == "/api/estado":
             params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
             periodos = params.get("periodo", ["30"])
