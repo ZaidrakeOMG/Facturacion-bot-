@@ -99,16 +99,41 @@ def test_sin_idcif_no_hace_alta_automatica():
         validar_entrada(cuerpo(tipo='ALTA',pdf=documento_pdf(incluir_idcif=False)))
 
 
-@pytest.mark.parametrize('campo',['rfc','razon_social','calle'])
+@pytest.mark.parametrize('campo',['razon_social','calle'])
 def test_no_permite_inyectar_rfc_o_razon_social_manual(campo):
     form=cuerpo(); form[campo]='AAA010101AAA'
     with pytest.raises(EntradaPortalError,match='no admitidos'): validar_entrada(form)
 
 
-def test_camino_web_exige_constancia_pdf():
+def test_camino_web_exige_rfc_confirmado_o_constancia_pdf():
     form=cuerpo(); form.pop('constancia_pdf')
     with pytest.raises(EntradaPortalError,match='constancia'): validar_entrada(form)
 
+
+def test_factura_rfc_manual_sin_constancia():
+    form=cuerpo(); form.pop('constancia_pdf')
+    form.update(rfc='sep1312171x9',rfc_confirmacion='SEP1312171X9')
+    kind,sol,datos=validar_entrada(form)
+    assert kind=='FACTURA' and sol.rfc==datos['rfc']=='SEP1312171X9'
+    assert sol.razon_social==sol.calle_constancia==''
+    assert 'rfc_confirmacion' not in datos
+
+@pytest.mark.parametrize('rfc,confirmacion', [('SEP1312171X9','AAA010101AAA'),('INVALIDO','INVALIDO'),('SEP1312171X9','')])
+def test_rfc_manual_invalido_o_distinto(rfc,confirmacion):
+    form=cuerpo(); form.pop('constancia_pdf')
+    form.update(rfc=rfc,rfc_confirmacion=confirmacion)
+    with pytest.raises(EntradaPortalError): validar_entrada(form)
+
+def test_rfc_manual_con_pdf_debe_coincidir():
+    form=cuerpo(); form.update(rfc='AAA010101AAA',rfc_confirmacion='AAA010101AAA')
+    with pytest.raises(EntradaPortalError,match='no coincide'): validar_entrada(form)
+    form.update(rfc='SEP1312171X9',rfc_confirmacion='SEP1312171X9')
+    assert validar_entrada(form)[1].rfc=='SEP1312171X9'
+
+def test_alta_no_acepta_rfc_manual_sin_pdf():
+    form=cuerpo(tipo='ALTA'); form.pop('constancia_pdf')
+    form.update(rfc='SEP1312171X9',rfc_confirmacion='SEP1312171X9')
+    with pytest.raises(EntradaPortalError): validar_entrada(form)
 
 def test_rfc_duplicado_con_nombres_diferentes_no_se_elige():
     registros=[{'numero':'1071','razon_social':'SERVICIOS ESPECIALIZADOS PENOLES','rfc':'SEP1312171X9','calle':'LEGARIA'},
