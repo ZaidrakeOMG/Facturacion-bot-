@@ -1,5 +1,6 @@
 """Validación y respuestas del portal. No conecta a Polaris ni captura tarjetas."""
 from __future__ import annotations
+import re
 from .cliente_model import AltaCliente
 from .regimen_fiscal import opciones_regimen
 from .coincidencia_fiscal import CODIGO_VERIFICACION_FISCAL, MENSAJE_VERIFICACION_FISCAL
@@ -36,7 +37,7 @@ def validar_entrada(body, *, vision=False):
         raise EntradaPortalError('La solicitud debe contener un formulario válido.')
     campos_portal = {
         'tipo', 'estacion', 'constancia_pdf', 'correo', 'correo_confirmacion',
-        'confirmado', 'sitio_web', 'telefono', 'ticket', 'fecha_ticket',
+        'confirmado', 'sitio_web', 'telefono', 'ticket', 'fecha_ticket', 'rfc', 'rfc_confirmacion',
         'forma_pago', 'uso_cfdi', 'foto_ticket', 'modo_ticket', 'regimen_fiscal'
     }
     if len(body) > len(campos_portal) or any(not isinstance(k, str) for k in body):
@@ -53,13 +54,29 @@ def validar_entrada(body, *, vision=False):
     station = texto(body, 'estacion', max_len=50)
     if station not in STATIONS:
         raise EntradaPortalError('Selecciona la estación que corresponde a tu ticket.')
-    # RFC de FACTURA solo procede del PDF; nombre/domicilio son informativos.
-    # ALTA sigue exigiendo nombre, domicilio e idCIF del documento.
-    try:
-        identidad = leer_constancia_pdf_base64(body.get('constancia_pdf'), alta=kind == 'ALTA')
-    except ConstanciaError as exc:
-        raise EntradaPortalError(str(exc)) from exc
-    rfc = identidad.rfc
+    # El alta conserva la verificación documental. Un cliente registrado puede
+    # facturar con RFC manual confirmado dos veces o con la constancia.
+    identidad = None
+    manual = kind == 'FACTURA' and ('rfc' in body or 'rfc_confirmacion' in body)
+    if kind == 'ALTA' and ('rfc' in body or 'rfc_confirmacion' in body):
+        raise EntradaPortalError('El formulario contiene campos no admitidos para alta.')
+    if manual:
+        rfc = texto(body, 'rfc', max_len=13).upper()
+        confirmacion = texto(body, 'rfc_confirmacion', max_len=13).upper()
+        if not re.fullmatch(r'[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}', rfc):
+            raise EntradaPortalError('Revisa el RFC: debe tener 12 o 13 caracteres y formato válido.')
+        if rfc != confirmacion:
+            raise EntradaPortalError('Los dos RFC deben coincidir exactamente.')
+    if kind == 'ALTA' or 'constancia_pdf' in body:
+        try:
+            identidad = leer_constancia_pdf_base64(body.get('constancia_pdf'), alta=kind == 'ALTA')
+        except ConstanciaError as exc:
+            raise EntradaPortalError(str(exc)) from exc
+        if manual and rfc != identidad.rfc:
+            raise EntradaPortalError('El RFC escrito no coincide con el de la constancia PDF.')
+        rfc = identidad.rfc
+    elif not manual:
+        raise EntradaPortalError('Escribe y confirma tu RFC o adjunta la constancia fiscal.')
     email = texto(body, 'correo')
     confirmation = texto(body, 'correo_confirmacion')
     if email != confirmation:
@@ -74,7 +91,7 @@ def validar_entrada(body, *, vision=False):
                                     regimen_fiscal=texto(body, 'regimen_fiscal', max_len=3))
             data = datos_alta(sol)
         else:
-            allowed |= {'ticket', 'fecha_ticket', 'forma_pago', 'uso_cfdi', 'foto_ticket', 'modo_ticket'}
+            allowed |= {'ticket', 'fecha_ticket', 'forma_pago', 'uso_cfdi', 'foto_ticket', 'modo_ticket', 'rfc', 'rfc_confirmacion'}
             payment = texto(body, 'forma_pago', max_len=50)
             if payment not in PAGOS:
                 raise EntradaPortalError('Selecciona cómo pagaste: efectivo, crédito, débito o transferencia.')
@@ -111,8 +128,8 @@ def validar_entrada(body, *, vision=False):
                             fecha_ticket=fecha_ticket,
                             forma_pago=payment, uso_cfdi=USO_CFDI[usage],
                             correo_destino=email, remitente=email,
-                            razon_social=identidad.razon_social,
-                            calle_constancia=identidad.calle)
+                            razon_social=identidad.razon_social if identidad else '',
+                            calle_constancia=identidad.calle if identidad else '')
             data = factura_datos(sol)
         if set(body) - allowed:
             raise EntradaPortalError('El formulario contiene campos no admitidos.')
