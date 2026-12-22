@@ -370,6 +370,10 @@ class ColaOperaciones:
                                      and step.startswith('FACTURACION:'))
                 receptor_pendiente=(kind=='FACTURA' and isinstance(exc, ReceptorNoVerificadoError))
                 alta_incierta=(kind=='ALTA' and step.startswith('ALTA: Aceptar solicitado'))
+                # Si comenzó a trabajar en Polaris, puede quedar un Insert/Edit
+                # Record abierto (también si detectó una edición del operador).
+                # No pedir cerrar la sesión ni permitir que otra tarea la limpie.
+                alta_abierta=(kind=='ALTA' and step.startswith(('ALTA EFECTIVO','ALTA: validar autorización')))
                 # Después del Aceptar de TIMBRADO, un error puede significar
                 # que el CFDI existe aunque todavía no se haya enviado correo.
                 # NO cerrar/terminar Polaris ni abrir otro cliente sobre un envío vivo.
@@ -382,6 +386,9 @@ class ColaOperaciones:
                 elif alta_incierta:
                     cerrar_sesion=False
                     reason=(str(exc)+' | Posible alta guardada. Revise el número de cliente en Polaris antes de liberar la revisión; no repita el registro.')
+                elif alta_abierta:
+                    cerrar_sesion=False
+                    reason=(str(exc)+' | Alta detenida sin confirmar guardado. Revisa la captura y guarda o cancela manualmente antes de liberar la revisión.')
                 elif fiscal_incierto:
                     cerrar_sesion=False
                     reason=(str(exc)+' | Posible CFDI timbrado o correo pendiente. '
@@ -393,7 +400,7 @@ class ColaOperaciones:
                     from .auditoria import etapa_segura
                     reason=etapa_segura(step)+' | '+reason
                 self.store.finish(ident,'REVISION_REQUERIDA',
-                                  hold=fiscal_incierto or alta_incierta,reason=reason,
+                                  hold=fiscal_incierto or alta_incierta or alta_abierta,reason=reason,
                                   result={'codigo_cliente': (CODIGO_SIN_REGIMEN if sin_regimen
                                                             else CODIGO_NO_REGISTRADO if no_registrado
                                                             else CODIGO_VERIFICACION_FISCAL)}
@@ -412,6 +419,8 @@ class ColaOperaciones:
                     self.log('RFC receptor sin confirmar: se omite esta solicitud y se limpia Polaris. No se pulsó Aceptar.')
                 elif alta_incierta:
                     self.log('Alta con guardado incierto: Polaris sigue abierto y la cola espera revisión; no se repite Aceptar.')
+                elif alta_abierta:
+                    self.log('Alta detenida durante la captura: Polaris sigue abierto y la cola espera revisión; no se fuerza el cierre ni se pulsa Aceptar.')
                 elif sin_regimen or no_registrado:
                     self.log(str(exc)+' Se avisó al cliente; las demás solicitudes pueden continuar.')
                 elif fiscal_incierto:

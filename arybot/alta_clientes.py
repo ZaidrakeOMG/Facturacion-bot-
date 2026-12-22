@@ -130,7 +130,9 @@ class AltaClientes:
                 self.ui.escribir(main,form,'rfc',sol.rfc)
                 self.ui.escribir(main,form,'nombre',sol.razon_social)
                 self.ui.escribir(main,form,'cp',sol.codigo_postal)
-                self._paso('ALTA EFECTIVO 5/7: verificando los datos capturados sin consulta idCIF.')
+                self._paso('ALTA EFECTIVO 5/7: saliendo del código postal para que Polaris valide el domicilio, sin consultar idCIF.')
+                self.ui.validar_codigo_postal_manual(main,form,sol.codigo_postal)
+                self._paso('ALTA EFECTIVO 5/7: seleccionando el régimen fiscal después de validar el código postal.')
             else:
                 self._paso('ALTA EFECTIVO 4/7: capturando RFC e idCIF.')
                 self.ui.escribir(main,form,'rfc',sol.rfc)
@@ -860,6 +862,35 @@ class PantallaAlta:
             time.sleep(.2)
         raise AltaClienteError('Nuevo no cambió el formulario a Insert Record. No se sobrescribió ningún cliente.')
 
+    def validar_codigo_postal_manual(self,main,form,cp):
+        """La validación de CP de VCL ocurre al perder el foco (OnExit).
+
+        En la captura humana se hace clic en idCIF sin escribir ni pulsar la
+        lupa; entonces Polaris completa municipio, localidad, país y estado.
+        No basta con comprobar el texto mientras sigue enfocado el CP.
+        """
+        self.exigir_nuevo(main,form)
+        h,_,_=self._field(main,form,'idcif')
+        self._enfocar_campo(main,form,'idcif',h)
+        # Dar tiempo al catálogo de CP de Polaris, manteniendo el formulario
+        # a salvo de avisos/modales. El idCIF permanece vacío.
+        time.sleep(.8)
+        end=time.monotonic()+6
+        stable=0
+        while time.monotonic()<end:
+            self._guard(main,form)
+            self._verificar_foco(main,form,'idcif',h)
+            cp_h,_,_=self._field(main,form,'cp',verify=False)
+            if self._read(h).strip():
+                raise AltaClienteError('Polaris modificó el idCIF durante el alta manual. No se acepta.')
+            actual=self._read(cp_h).strip()
+            stable=stable+1 if actual==cp else 0
+            if stable>=2:
+                self.bot.log('ALTA: se salió del C. P. y se confirmó el valor tras la validación de Polaris.')
+                return
+            time.sleep(.2)
+        raise AltaClienteError('Polaris no conservó el código postal al salir del campo. No se acepta el alta.')
+
     def _regimen_control(self,main,form):
         """Identificar el ComboBox fiscal en la franja inferior derecha del alta.
 
@@ -885,23 +916,67 @@ class PantallaAlta:
                 pass
         self.wg.EnumChildWindows(form,inspect,None)
         if len(candidates)!=1:
+            self._diagnosticar_controles(form,'regimen')
             raise ControlAltaNoIdentificado(
                 'No se identificó de forma única el selector Régimen Fiscal en Polaris. '
                 'Revisa la pantalla; no se guardará un régimen incorrecto.')
         return candidates[0][0]
 
     def _regimen_actual(self,h):
-        candidates=[]
+        # WM_GETTEXT directo a VCL o el elemento SELECCIONADO del combo.
+        # wrapper.texts() puede incluir todo el catálogo: nunca confundir una
+        # opción disponible con el valor seleccionado.
         try:
-            value=(self.wg.GetWindowText(h) or '').strip()
-            if value: candidates.append(value)
+            value=self._texto.leer(h).strip()
+            if value: return value
         except Exception: pass
         try:
             wrapper=pmod.Desktop(backend='win32').window(handle=h).wrapper_object()
-            for value in wrapper.texts():
-                if value: candidates.append(str(value).strip())
+            value=wrapper.selected_text()
+            if value: return str(value).strip()
         except Exception: pass
-        return candidates[0] if candidates else ''
+        try: return (self.wg.GetWindowText(h) or '').strip()
+        except Exception: return ''
+
+    def _verificar_foco_regimen(self,main,form,h):
+        pmod.pyautogui.failSafeCheck()
+        if (not self.bot._window_exists_visible(form) or not self.wg.IsWindowEnabled(form)
+                or not self.bot._window_exists_visible(h) or not self.wg.IsWindowEnabled(h)
+                or not self.bot._is_descendant_or_same(form,h)):
+            raise AltaClienteError('El selector Régimen Fiscal cambió o se bloqueó.')
+        focus=self._focus_handle(form)
+        fg=self.wg.GetForegroundWindow()
+        if (not fg or not self.bot._same_polaris_process(main,fg)
+                or (focus!=h and not (focus and self.bot._is_descendant_or_same(h,focus)))):
+            raise AltaClienteError('El selector Régimen Fiscal perdió el foco. No se envían teclas.')
+
+    def _enfocar_regimen(self,main,form,h):
+        if self._regimen_control(main,form)!=h:
+            raise AltaClienteError('El selector Régimen Fiscal cambió. No se selecciona otro control.')
+        r=self.bot._rect(h)
+        x=r.left+r.width//2; y=r.top+r.height//2
+        under=self.wg.WindowFromPoint((x,y))
+        if under!=h and not self.bot._is_descendant_or_same(h,under):
+            raise AltaClienteError('No se puede hacer clic en el selector Régimen Fiscal.')
+        pmod.pyautogui.click(x,y)
+        time.sleep(.2)
+        self._verificar_foco_regimen(main,form,h)
+
+    def _regimen_por_teclado(self,main,form,h,objetivo):
+        # Algunos combos VCL no publican item_texts/select. Se recorre el
+        # combo cerrado y enfocado, leyendo cada selección; no se pulsa Enter
+        # ni se confirma un régimen por índice o texto no comprobado.
+        self._enfocar_regimen(main,form,h)
+        guard=lambda:self._verificar_foco_regimen(main,form,h)
+        guard();pmod.pyautogui.press('home');time.sleep(.2)
+        for i in range(40):
+            guard()
+            normal=normalizar_regimen(self._regimen_actual(h))
+            if normal==objetivo or (normal and normal.endswith(objetivo)):
+                return
+            if i<39:
+                guard();pmod.pyautogui.press('down');time.sleep(.15)
+        raise AltaClienteError('No se pudo leer una selección exacta de Régimen Fiscal con el teclado.')
 
     def verificar_regimen(self,main,form,clave):
         h=self._regimen_control(main,form)
@@ -925,6 +1000,7 @@ class PantallaAlta:
         actual=normalizar_regimen(self._regimen_actual(h))
         if actual==objetivo or actual.endswith(objetivo):
             return self.verificar_regimen(main,form,clave)
+        self._enfocar_regimen(main,form,h)
         try:
             w=pmod.Desktop(backend='win32').window(handle=h).wrapper_object()
             opciones=list(w.item_texts())
@@ -933,11 +1009,27 @@ class PantallaAlta:
                        normalizar_regimen(item).endswith(objetivo)]
             if len(similares)!=1:
                 raise ValueError('No se encontró la opción exacta en el combo.')
+            self._verificar_foco_regimen(main,form,h)
             w.select(similares[0])
+            time.sleep(.2)
+            self.verificar_regimen(main,form,clave)
         except Exception as exc:
-            raise AltaClienteError(
-                'No se pudo seleccionar automáticamente el Régimen Fiscal '+clave+
-                ' en Polaris. Revísalo manualmente; NO se guardó el alta.') from exc
+            # El control puede ser un combo VCL que no expone la interfaz
+            # Win32 estándar. No se recurre a coordenadas ni índices a ciegas.
+            self.bot.log('ALTA: selección estándar del régimen no confirmada; verificando el combo mediante teclado.')
+            try:
+                self._regimen_por_teclado(main,form,h,objetivo)
+                self.verificar_regimen(main,form,clave)
+            except Exception as key_exc:
+                self._diagnosticar_controles(form,'regimen')
+                raise AltaClienteError(
+                    'No se pudo seleccionar automáticamente el Régimen Fiscal '+clave+
+                    ' en Polaris. Revísalo manualmente; NO se guardó el alta. '+str(key_exc)) from exc
+        # Igual que al salir del C. P., confirmar el régimen DESPUÉS de salir
+        # del combo y antes de capturar el contacto/solicitar Aceptar.
+        correo,_,_=self._field(main,form,'correo')
+        self._enfocar_campo(main,form,'correo',correo)
+        time.sleep(.2)
         self.verificar_regimen(main,form,clave)
         self.exigir_nuevo(main,form)
 

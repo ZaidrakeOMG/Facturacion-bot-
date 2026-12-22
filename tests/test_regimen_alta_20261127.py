@@ -112,9 +112,15 @@ def test_polaris_selecciona_por_nombre_exacto_y_no_por_indice(monkeypatch):
     ui._regimen_control=Mock(return_value=11)
     ui._regimen_actual=Mock(return_value='PERSONAS MORALES CON FINES NO LUCRATIVOS')
     ui.verificar_regimen=Mock(return_value=True)
+    ui._enfocar_regimen=Mock()
+    ui._verificar_foco_regimen=Mock()
+    ui._field=Mock(return_value=(12,0,0))
+    ui._enfocar_campo=Mock()
     ui.seleccionar_regimen(1,2,'601')
     combo.select.assert_called_once_with('GENERAL DE LEY PERSONAS MORALES')
-    ui.verificar_regimen.assert_called_once_with(1,2,'601')
+    ui._enfocar_regimen.assert_called_once_with(1,2,11)
+    ui._enfocar_campo.assert_called_once_with(1,2,'correo',12)
+    assert ui.verificar_regimen.call_count==2
 
 
 def test_alta_por_correo_acepta_codigo_fiscal_explicito():

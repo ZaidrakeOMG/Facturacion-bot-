@@ -70,6 +70,7 @@ class FakeUI:
         if self.blank_error:self.fields['rfc']='BBB010101BBB'
     def exigir_nuevo(self,*args):self.calls.append('require_new')
     def escribir(self,main,form,key,value):self.calls.append('write:'+key);self.fields[key]=value
+    def validar_codigo_postal_manual(self,*args):self.calls.append('postal_exit')
     def consultar_idcif(self,*args):self.calls.append('lookup')
     def esperar_fiscales(self,*args):
         if self.fail_lookup:raise AltaClienteError('SAT timeout')
@@ -112,6 +113,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(r['codigo_postal'],'01234')
         self.assertEqual(r['nombre'],'EMPRESA DEMO')
         self.assertNotIn('lookup',self.ui.calls)
+        self.assertLess(self.ui.calls.index('write:cp'),self.ui.calls.index('postal_exit'))
+        self.assertLess(self.ui.calls.index('postal_exit'),self.ui.calls.index('regimen'))
         self.assertNotIn('accept',self.ui.calls)
         self.activate()
         self.ui.fields['cp']='99999'
@@ -124,6 +127,15 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.svc.registrar(manual,autorizado=True)['numero_cliente'],'600')
         self.assertEqual(self.ui.calls.count('accept'),1)
         self.assertNotIn('lookup',self.ui.calls)
+    def test_postal_exit_failure_never_accepts_or_selects_regimen(self):
+        manual=sol(idcif='',razon_social='EMPRESA DEMO',codigo_postal='01234')
+        def fail(*args):raise AltaClienteError('Polaris no validó CP')
+        self.ui.validar_codigo_postal_manual=fail
+        self.activate()
+        with self.assertRaises(AltaClienteError):self.svc.registrar(manual,autorizado=True)
+        self.assertNotIn('regimen',self.ui.calls)
+        self.assertNotIn('accept',self.ui.calls)
+        self.assertIsNone(self.svc.pendiente)
     def test_lookup_before_contacts(self):
         self.prepare();self.assertLess(self.ui.calls.index('lookup'),self.ui.calls.index('write:telefono'))
     def test_prepare_no_local_journal(self):self.prepare();self.assertFalse(self.svc.diario.path.exists())
