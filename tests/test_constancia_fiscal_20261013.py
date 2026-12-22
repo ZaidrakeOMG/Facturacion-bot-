@@ -130,7 +130,7 @@ def test_rfc_manual_con_pdf_debe_coincidir():
     form.update(rfc='SEP1312171X9',rfc_confirmacion='SEP1312171X9')
     assert validar_entrada(form)[1].rfc=='SEP1312171X9'
 
-def test_alta_no_acepta_rfc_manual_sin_pdf():
+def test_alta_no_acepta_rfc_solo_sin_datos_fiscales():
     form=cuerpo(tipo='ALTA'); form.pop('constancia_pdf')
     form.update(rfc='SEP1312171X9',rfc_confirmacion='SEP1312171X9')
     with pytest.raises(EntradaPortalError): validar_entrada(form)
@@ -166,11 +166,12 @@ def test_rfc_no_confunde_enie_con_ene():
     assert verificar_unico([fila],rfc=fila['rfc'],razon_social=fila['razon_social']) is fila
 
 
-def test_formularios_solo_tienen_pdf_obligatorio():
+def test_formularios_conservan_pdf_y_permiten_alta_manual():
     for folder in ('portal_web','para_el_sitio'):
         html=(Path(__file__).parents[1]/folder/'ary_facturacion.htm').read_text(encoding='utf-8')
         for kind in ('factura','alta'): assert 'id="'+kind+'-constancia"' in html
-        for name in ('factura-rfc','alta-rfc','alta-idcif'): assert 'id="'+name+'"' not in html
+        for name in ('alta-rfc','alta-rfc-confirmacion','alta-nombre','alta-cp'): assert 'id="'+name+'"' in html
+        assert 'id="alta-idcif"' not in html
         assert 'values.constancia_pdf=' in html
 
 

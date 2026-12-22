@@ -125,12 +125,19 @@ class AltaClientes:
                     or (blank.get('numero') is not None and blank['numero'].strip())):
                 raise AltaClienteError('Nuevo no dejó los campos vacíos; no se escribe encima de otro cliente.')
             self.ui.exigir_nuevo(main,form)
-            self._paso('ALTA EFECTIVO 4/7: capturando RFC e idCIF.')
-            self.ui.escribir(main,form,'rfc',sol.rfc)
-            self.ui.escribir(main,form,'idcif',sol.idcif)
-            self.ui.consultar_idcif(main,form)
-            self._paso('ALTA EFECTIVO 5/7: esperando nombre y C. P. de la lupa (C. P. debajo del RFC).')
-            self.ui.esperar_fiscales(main,form,sol)
+            if sol.codigo_postal:
+                self._paso('ALTA EFECTIVO 4/7: capturando RFC, nombre y código postal declarados.')
+                self.ui.escribir(main,form,'rfc',sol.rfc)
+                self.ui.escribir(main,form,'nombre',sol.razon_social)
+                self.ui.escribir(main,form,'cp',sol.codigo_postal)
+                self._paso('ALTA EFECTIVO 5/7: verificando los datos capturados sin consulta idCIF.')
+            else:
+                self._paso('ALTA EFECTIVO 4/7: capturando RFC e idCIF.')
+                self.ui.escribir(main,form,'rfc',sol.rfc)
+                self.ui.escribir(main,form,'idcif',sol.idcif)
+                self.ui.consultar_idcif(main,form)
+                self._paso('ALTA EFECTIVO 5/7: esperando nombre y C. P. de la lupa (C. P. debajo del RFC).')
+                self.ui.esperar_fiscales(main,form,sol)
             self.ui.seleccionar_regimen(main,form,sol.regimen_fiscal)
             self._paso('ALTA EFECTIVO 6/7: capturando Teléfono 1 y Correo Electrónico.')
             # Si se omite el teléfono, no se inventa ni se pega un sustituto.
@@ -153,12 +160,15 @@ class AltaClientes:
         if normalizar_campo('rfc',vals.get('rfc',''))!=sol.rfc or normalizar_campo('idcif',vals.get('idcif',''))!=sol.idcif:
             raise AltaClienteError('El RFC/idCIF en la pantalla no coincide con la solicitud. No se acepta.')
         if not vals.get('nombre','').strip() or not re.fullmatch(r'[0-9]{5}',vals.get('cp','').strip()):
-            raise AltaClienteError('Polaris no completó nombre y código postal. Revisa la consulta idCIF.')
+            raise AltaClienteError('Polaris no muestra nombre y código postal válidos. No se acepta.')
+        if sol.codigo_postal and vals.get('cp','').strip()!=sol.codigo_postal:
+            raise AltaClienteError('El código postal de Polaris no coincide con el capturado. No se acepta.')
         if sol.razon_social:
             from .coincidencia_fiscal import _razon
             if _razon(vals.get('nombre','')) != _razon(sol.razon_social):
+                origen='los datos manuales' if sol.codigo_postal else 'la constancia PDF'
                 raise AltaClienteError(
-                    'El nombre o razón social de Polaris no coincide exactamente con la constancia PDF. '
+                    'El nombre o razón social de Polaris no coincide exactamente con '+origen+'. '
                     'No se pulsará Aceptar para registrar al cliente.')
         phone=re.sub(r'[ ()-]','',vals.get('telefono','').strip())
         if phone!=sol.telefono or vals.get('correo','').strip()!=sol.correo:
@@ -618,8 +628,8 @@ class PantallaAlta:
             self.bot.log('ALTA: no se pudo guardar el diagnóstico local de captura.')
 
     def escribir(self,main,form,name,value):
-        if name not in ('rfc','idcif','telefono','correo'):
-            raise AltaClienteError('Este módulo solo captura RFC, idCIF, teléfono y correo.')
+        if name not in ('rfc','idcif','telefono','correo','nombre','cp'):
+            raise AltaClienteError('Campo no admitido para captura de alta.')
         self.exigir_nuevo(main,form)
         h,_,_=self._field(main,form,name)
         self._enfocar_campo(main,form,name,h)
@@ -975,6 +985,12 @@ class PantallaAlta:
                     and vals.get('numero') is not None
                     and vals['numero'].isdigit() and int(vals['numero'])>0
                     and 'BROWSERECORD' in mode and ah and not self.wg.IsWindowEnabled(ah)):
+                if sol.codigo_postal:
+                    from .coincidencia_fiscal import _razon
+                    if (vals.get('cp','').strip()!=sol.codigo_postal or
+                            _razon(vals.get('nombre',''))!=_razon(sol.razon_social)):
+                        raise AltaClienteError('Se mostró un número de cliente, pero los datos manuales cambiaron después de guardar. Revisar sin reintentar.')
+                    self.verificar_regimen(main,form,sol.regimen_fiscal)
                 return vals['numero']
             time.sleep(.5)
         raise AltaClienteError('Se solicitó Aceptar, pero no se confirmó el número de cliente guardado. '

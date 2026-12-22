@@ -38,7 +38,7 @@ def validar_entrada(body, *, vision=False):
     campos_portal = {
         'tipo', 'estacion', 'constancia_pdf', 'correo', 'correo_confirmacion',
         'confirmado', 'sitio_web', 'telefono', 'ticket', 'fecha_ticket', 'rfc', 'rfc_confirmacion',
-        'forma_pago', 'uso_cfdi', 'foto_ticket', 'modo_ticket', 'regimen_fiscal'
+        'forma_pago', 'uso_cfdi', 'foto_ticket', 'modo_ticket', 'regimen_fiscal', 'razon_social', 'codigo_postal'
     }
     if len(body) > len(campos_portal) or any(not isinstance(k, str) for k in body):
         raise EntradaPortalError('El formulario contiene una estructura no admitida.')
@@ -51,15 +51,15 @@ def validar_entrada(body, *, vision=False):
     kind = body.get('tipo')
     if kind not in ('ALTA', 'FACTURA'):
         raise EntradaPortalError('Selecciona alta de cliente o facturar ticket.')
+    if kind == 'FACTURA' and ({'razon_social','codigo_postal'} & body.keys()):
+        raise EntradaPortalError('El formulario contiene campos no admitidos para facturación.')
     station = texto(body, 'estacion', max_len=50)
     if station not in STATIONS:
         raise EntradaPortalError('Selecciona la estación que corresponde a tu ticket.')
-    # El alta conserva la verificación documental. Un cliente registrado puede
-    # facturar con RFC manual confirmado dos veces o con la constancia.
+    # ALTA manual captura los datos completos sin consulta idCIF.
+    # El modo documental conserva el lector original de la constancia.
     identidad = None
-    manual = kind == 'FACTURA' and ('rfc' in body or 'rfc_confirmacion' in body)
-    if kind == 'ALTA' and ('rfc' in body or 'rfc_confirmacion' in body):
-        raise EntradaPortalError('El formulario contiene campos no admitidos para alta.')
+    manual = 'rfc' in body or 'rfc_confirmacion' in body
     if manual:
         rfc = texto(body, 'rfc', max_len=13).upper()
         confirmacion = texto(body, 'rfc_confirmacion', max_len=13).upper()
@@ -67,7 +67,9 @@ def validar_entrada(body, *, vision=False):
             raise EntradaPortalError('Revisa el RFC: debe tener 12 o 13 caracteres y formato válido.')
         if rfc != confirmacion:
             raise EntradaPortalError('Los dos RFC deben coincidir exactamente.')
-    if kind == 'ALTA' or 'constancia_pdf' in body:
+    if kind == 'ALTA' and manual and 'constancia_pdf' in body:
+        raise EntradaPortalError('Elige captura manual o constancia PDF, no ambas opciones.')
+    if 'constancia_pdf' in body:
         try:
             identidad = leer_constancia_pdf_base64(body.get('constancia_pdf'), alta=kind == 'ALTA')
         except ConstanciaError as exc:
@@ -84,11 +86,24 @@ def validar_entrada(body, *, vision=False):
     allowed = {'tipo', 'estacion', 'constancia_pdf', 'correo', 'correo_confirmacion', 'confirmado', 'sitio_web'}
     try:
         if kind == 'ALTA':
-            allowed |= {'telefono', 'regimen_fiscal'}
-            sol = AltaCliente.crear(station, rfc, identidad.idcif,
+            allowed |= {'telefono', 'regimen_fiscal', 'rfc', 'rfc_confirmacion', 'razon_social', 'codigo_postal'}
+            if manual:
+                razon = texto(body, 'razon_social', max_len=180)
+                cp = texto(body, 'codigo_postal', max_len=5)
+                if not re.fullmatch(r'[0-9]{5}',cp):
+                    raise EntradaPortalError('Escribe el código postal fiscal de 5 dígitos.')
+                idcif, calle = '', ''
+            else:
+                if 'razon_social' in body or 'codigo_postal' in body:
+                    raise EntradaPortalError('El formulario contiene campos no admitidos en modo PDF.')
+                razon, cp, idcif, calle = identidad.razon_social, '', identidad.idcif, identidad.calle
+            if not body.get('regimen_fiscal'):
+                raise EntradaPortalError('Selecciona el régimen fiscal del SAT.')
+            regimen = texto(body, 'regimen_fiscal', max_len=3)
+            sol = AltaCliente.crear(station, rfc, idcif,
                                     texto(body, 'telefono', max_len=24, opcional=True), email,
-                                    razon_social=identidad.razon_social, calle_constancia=identidad.calle,
-                                    regimen_fiscal=texto(body, 'regimen_fiscal', max_len=3))
+                                    razon_social=razon, calle_constancia=calle,
+                                    regimen_fiscal=regimen, codigo_postal=cp)
             data = datos_alta(sol)
         else:
             allowed |= {'ticket', 'fecha_ticket', 'forma_pago', 'uso_cfdi', 'foto_ticket', 'modo_ticket', 'rfc', 'rfc_confirmacion'}
@@ -147,6 +162,7 @@ def catalogos():
         'formas_pago': [{'valor': key, 'texto': label} for key, label in PAGOS.items()],
         'usos_cfdi': [{'valor': key, 'texto': key + ' — ' + desc} for key, desc in USO_CFDI.items()],
         'regimenes_fiscales': opciones_regimen(),
+        'alta_rfc_manual': True,
     }
 
 

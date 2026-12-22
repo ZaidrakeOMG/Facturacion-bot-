@@ -27,7 +27,7 @@ class ModelTests(unittest.TestCase):
     def test_phone_format(self):self.assertEqual(sol(telefono='+52 (871) 123-4567').telefono,'+528711234567')
     def test_domain_lower(self):self.assertEqual(sol(correo='Cliente@EXAMPLE.COM').correo,'Cliente@example.com')
     def test_reject_missing_fields(self):
-        for key in ('estacion','rfc','idcif','telefono','correo'):
+        for key in ('estacion','rfc','idcif','correo'):
             with self.subTest(key=key),self.assertRaises(AltaClienteError):sol(**{key:''})
     def test_reject_bad_rfc(self):
         for v in ('A','AAA 010101AAA','123456789012','AAA010101AAA;DROP'):
@@ -106,6 +106,24 @@ class ServiceTests(unittest.TestCase):
     def test_prepare_writes_only_four(self):
         self.prepare();self.assertEqual([x for x in self.ui.calls if x.startswith('write:')],
             ['write:rfc','write:idcif','write:telefono','write:correo'])
+    def test_manual_prepares_without_lookup_and_verifies_fields(self):
+        manual=sol(idcif='',razon_social='EMPRESA DEMO',codigo_postal='01234')
+        r=self.svc.preparar(manual)
+        self.assertEqual(r['codigo_postal'],'01234')
+        self.assertEqual(r['nombre'],'EMPRESA DEMO')
+        self.assertNotIn('lookup',self.ui.calls)
+        self.assertNotIn('accept',self.ui.calls)
+        self.activate()
+        self.ui.fields['cp']='99999'
+        with self.assertRaises(AltaClienteError):
+            self.svc.aceptar(manual,autorizado=True,inexistencia_revisada=True)
+        self.assertNotIn('accept',self.ui.calls)
+    def test_manual_real_accepts_once_after_exact_capture(self):
+        manual=sol(idcif='',razon_social='EMPRESA DEMO',codigo_postal='01234')
+        self.activate()
+        self.assertEqual(self.svc.registrar(manual,autorizado=True)['numero_cliente'],'600')
+        self.assertEqual(self.ui.calls.count('accept'),1)
+        self.assertNotIn('lookup',self.ui.calls)
     def test_lookup_before_contacts(self):
         self.prepare();self.assertLess(self.ui.calls.index('lookup'),self.ui.calls.index('write:telefono'))
     def test_prepare_no_local_journal(self):self.prepare();self.assertFalse(self.svc.diario.path.exists())
@@ -212,13 +230,17 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(AltaClienteError):new.preparar(sol())
     def test_journal_contains_no_customer_data(self):
         self.prepare();self.activate();self.accept();text=self.svc.diario.path.read_text()
-        for v in sol().campos_cliente().values():self.assertNotIn(v,text)
+        for k in ('rfc','idcif','telefono','correo','razon_social','calle_constancia'):
+            v=sol().campos_cliente()[k]
+            if v:self.assertNotIn(v,text)
     def test_release_no_screen_actions(self):
         self.prepare();n=len(self.ui.calls);self.svc.liberar();self.assertIsNone(self.svc.pendiente)
         self.assertEqual(n,len(self.ui.calls))
     def test_log_does_not_leak_data(self):
         self.prepare();self.activate();self.accept();text=' '.join(self.logs)
-        for v in sol().campos_cliente().values():self.assertNotIn(v,text)
+        for k in ('rfc','idcif','telefono','correo','razon_social','calle_constancia'):
+            v=sol().campos_cliente()[k]
+            if v:self.assertNotIn(v,text)
     def test_bad_journal_blocks(self):
         self.svc.diario.path.parent.mkdir();self.svc.diario.path.write_text('not json')
         with self.assertRaises(AltaClienteError):self.prepare()

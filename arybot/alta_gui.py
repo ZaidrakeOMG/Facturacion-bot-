@@ -22,7 +22,7 @@ class AltaClientesTab(ttk.Frame):
         self.job_id=None;self._last_state=None
         self.station=tk.StringVar(value=app.test_station.get())
         self.rfc=tk.StringVar();self.idcif=tk.StringVar();self.pdf_path=tk.StringVar();self.phone=tk.StringVar();self.email=tk.StringVar()
-        self.regimen=tk.StringVar(value='')
+        self.regimen=tk.StringVar(value=''); self.modo_identidad=tk.StringVar(value='PDF');self.rfc_confirm=tk.StringVar();self.nombre_manual=tk.StringVar();self.cp_manual=tk.StringVar()
         self.reviewed=tk.BooleanVar(value=False)
         self.status=tk.StringVar(value='Listo: Clientes de Efectivo. La prueba no pulsa Aceptar.')
         self.nombre=tk.StringVar();self.cp=tk.StringVar();self.numero=tk.StringVar()
@@ -63,7 +63,7 @@ class AltaClientesTab(ttk.Frame):
         self.context=ttk.Combobox(body,textvariable=self.station,values=list(STATIONS),state='readonly',width=35)
         self.context.grid(row=2,column=1,sticky='w')
         ttk.Label(body,text='Contexto del sistema; no es un quinto dato fiscal.',foreground='#526173').grid(row=3,column=1,sticky='w')
-        ttk.Label(body,text='Constancia fiscal PDF obligatoria (teléfono opcional)',font=('Segoe UI',10,'bold')).grid(row=4,column=0,columnspan=3,sticky='w',pady=(12,4))
+        ttk.Label(body,text='Datos fiscales (teléfono opcional)',font=('Segoe UI',10,'bold')).grid(row=4,column=0,columnspan=3,sticky='w',pady=(12,4))
         self.entries=[]
         for i,(name,var) in enumerate((('Constancia fiscal PDF',self.pdf_path),('Teléfono (opcional)',self.phone),('Correo electrónico',self.email)),5):
             ttk.Label(body,text=name).grid(row=i,column=0,sticky='e',padx=8,pady=5)
@@ -79,7 +79,7 @@ class AltaClientesTab(ttk.Frame):
         self.regimen_combo=ttk.Combobox(body,textvariable=self.regimen,values=[
             item['texto'] for item in opciones_regimen()],state='readonly',width=65)
         self.regimen_combo.grid(row=8,column=1,columnspan=2,sticky='ew',padx=(0,20))
-        ttk.Label(body,text='Se leerán RFC, razón social, calle e idCIF del PDF digital original del SAT. No se escriben manualmente.',
+        ttk.Label(body,text='Elige PDF para consultar RFC/idCIF en Polaris, o captura manual de RFC, nombre y código postal fiscal.',
                   wraplength=880,foreground='#526173').grid(row=9,column=0,columnspan=3,sticky='w',pady=(6,9))
         bar=ttk.Frame(body);bar.grid(row=10,column=0,columnspan=3,sticky='w')
         self.btn_prepare=ttk.Button(bar,text='Preparar alta (SIN ACEPTAR)',command=self.prepare)
@@ -102,6 +102,21 @@ class AltaClientesTab(ttk.Frame):
         ttk.Label(body,text='MODO SEGURO: solo prepara. Aceptar sí registra al cliente mediante Polaris; no genera una factura.\n'
                             'En modo real, Registrar cliente y las solicitudes de Gmail/portal completan Aceptar una sola vez. Los avisos o guardados inciertos requieren revisión.',
                   wraplength=880,foreground='#526173').grid(row=15,column=0,columnspan=3,sticky='w',pady=(2,0))
+        manual_box=ttk.LabelFrame(body,text='Forma de proporcionar datos fiscales',padding=8)
+        for child in body.winfo_children():
+            info=child.grid_info()
+            if info and int(info['row'])>=5: child.grid_configure(row=int(info['row'])+1)
+        manual_box.grid(row=5,column=0,columnspan=3,sticky='ew',pady=(8,4))
+        manual_box.columnconfigure(1,weight=1)
+        self.modo_combo=ttk.Combobox(manual_box,textvariable=self.modo_identidad,
+            values=['PDF','Captura manual'],state='readonly')
+        self.modo_combo.grid(row=0,column=0,columnspan=2,sticky='ew')
+        self.manual_entries=[]
+        for row,(label,var) in enumerate((('RFC',self.rfc),('Confirma RFC',self.rfc_confirm),('Nombre o razón social',self.nombre_manual),('Código postal fiscal',self.cp_manual)),1):
+            ttk.Label(manual_box,text=label).grid(row=row,column=0,sticky='e',padx=8,pady=4)
+            entry=ttk.Entry(manual_box,textvariable=var)
+            entry.grid(row=row,column=1,sticky='ew');self.manual_entries.append(entry)
+        self.modo_combo.bind('<<ComboboxSelected>>',lambda _e:self._sync_buttons())
         self._sync_buttons()
 
     def _sol(self):
@@ -115,7 +130,16 @@ class AltaClientesTab(ttk.Frame):
                     d.get('telefono',''),d['correo'],
                     razon_social=d.get('razon_social',''),
                     calle_constancia=d.get('calle_constancia',''),
-                    regimen_fiscal=d.get('regimen_fiscal',''))
+                    regimen_fiscal=d.get('regimen_fiscal',''),codigo_postal=d.get('codigo_postal',''))
+        if self.modo_identidad.get()=='Captura manual':
+            codigo=self.regimen.get().split(' — ',1)[0].strip()
+            if not codigo:
+                raise AltaClienteError('Selecciona el régimen fiscal del SAT.')
+            if self.rfc.get().strip().upper()!=self.rfc_confirm.get().strip().upper():
+                raise AltaClienteError('Los dos RFC deben coincidir.')
+            return AltaCliente.crear(self.station.get(),self.rfc.get(),'',
+                self.phone.get(), self.email.get(), regimen_fiscal=codigo,
+                razon_social=self.nombre_manual.get(),codigo_postal=self.cp_manual.get())
         path=Path(self.pdf_path.get().strip())
         if not path.is_file():
             raise AltaClienteError('Adjunta la Constancia de Situación Fiscal original del SAT en PDF.')
@@ -147,6 +171,10 @@ class AltaClientesTab(ttk.Frame):
         for entry in self.entries: entry.configure(state='disabled' if self.busy or self.holding else 'normal')
         self.context.configure(state='disabled' if self.busy or self.holding else 'readonly')
         self.regimen_combo.configure(state='disabled' if self.busy or self.holding else 'readonly')
+        self.modo_combo.configure(state='disabled' if self.busy or self.holding else 'readonly')
+        self.entries[0].configure(state='disabled' if self.busy or self.holding or self.modo_identidad.get()!='PDF' else 'normal')
+        for entry in self.manual_entries:
+            entry.configure(state='normal' if not self.busy and not self.holding and self.modo_identidad.get()=='Captura manual' else 'disabled')
         self.chk.configure(state='disabled' if self.busy else 'normal')
 
     def _ready(self):
@@ -222,7 +250,7 @@ class AltaClientesTab(ttk.Frame):
         if job['tipo']!='ALTA':return
         self.job_id=job['id'];self._last_state=None
         d=job['datos'];self.station.set(d.get('estacion',''));self.rfc.set(d.get('rfc',''))
-        self.idcif.set(d.get('idcif',''));self.phone.set(d.get('telefono',''));self.email.set(d.get('correo',''))
+        self.idcif.set(d.get('idcif',''));self.modo_identidad.set('Captura manual' if d.get('codigo_postal') else 'PDF');self.rfc_confirm.set(d.get('rfc',''));self.nombre_manual.set(d.get('razon_social',''));self.cp_manual.set(d.get('codigo_postal',''));self.pdf_path.set('');self.phone.set(d.get('telefono',''));self.email.set(d.get('correo',''))
         codigo=d.get('regimen_fiscal','')
         opciones=[v for v in self.regimen_combo['values'] if str(v).startswith(codigo+' — ')] if codigo else []
         self.regimen.set(opciones[0] if opciones else '')

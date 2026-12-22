@@ -14,7 +14,7 @@
 
   <meta content="no-referrer" name="referrer"/>
 
-  <meta content="default-src 'none'; base-uri 'self'; form-action 'none'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-YArM/LkF785orC2paPcmNLlAYp1ELP6LhKVEQETZISM='" http-equiv="Content-Security-Policy"/>
+  <meta content="default-src 'none'; base-uri 'self'; form-action 'none'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-n7tXRLokcYlBNVoedXwc26Z+Dw9g77FOpbTGyqY0JVU='" http-equiv="Content-Security-Policy"/>
 
   <title>
 
@@ -2986,7 +2986,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
         <p>
 
-         Adjunta tu constancia fiscal PDF y correo electrónico. El teléfono es opcional.
+         Adjunta tu constancia fiscal PDF o captura manualmente RFC, nombre, código postal y correo. El teléfono es opcional.
 
         </p>
 
@@ -3043,7 +3043,12 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
          </div>
 
-         <div class="field full"><label for="alta-regimen">Régimen fiscal (SAT)<span class="required">*</span></label><select class="control" id="alta-regimen" name="regimen_fiscal" required><option value="">Selecciona el régimen de tu constancia</option><option value="601">601 — General de Ley Personas Morales</option><option value="603">603 — Personas Morales con Fines no Lucrativos</option><option value="605">605 — Sueldos y Salarios e Ingresos Asimilados a Salarios</option><option value="606">606 — Arrendamiento</option><option value="607">607 — Régimen de Enajenación o Adquisición de Bienes</option><option value="608">608 — Demás ingresos</option><option value="610">610 — Residentes en el Extranjero sin Establecimiento Permanente en México</option><option value="611">611 — Ingresos por Dividendos (socios y accionistas)</option><option value="612">612 — Personas Físicas con Actividades Empresariales y Profesionales</option><option value="614">614 — Ingresos por intereses</option><option value="615">615 — Régimen de los ingresos por obtención de premios</option><option value="616">616 — Sin obligaciones fiscales</option><option value="620">620 — Sociedades Cooperativas de Producción que optan por diferir sus ingresos</option><option value="621">621 — Incorporación Fiscal</option><option value="622">622 — Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras</option><option value="623">623 — Opcional para Grupos de Sociedades</option><option value="624">624 — Coordinados</option><option value="625">625 — Régimen de las Actividades Empresariales con ingresos a través de Plataformas Tecnológicas</option><option value="626">626 — Régimen Simplificado de Confianza</option></select><small>Debe coincidir con tu constancia fiscal. No se selecciona por defecto.</small></div><div class="field full"><label for="alta-constancia">Constancia de situación fiscal (PDF)<span class="required">*</span></label><input class="control" id="alta-constancia" name="constancia_archivo" type="file" accept=".pdf,application/pdf" required><small>Obligatoria: PDF digital original del SAT (máx. 2 MB) que muestre el idCIF de 11 dígitos. RFC y razón social se leen del archivo.</small></div>
+         <div class="field full"><label for="alta-regimen">Régimen fiscal (SAT)<span class="required">*</span></label><select class="control" id="alta-regimen" name="regimen_fiscal" required><option value="">Selecciona el régimen de tu constancia</option><option value="601">601 — General de Ley Personas Morales</option><option value="603">603 — Personas Morales con Fines no Lucrativos</option><option value="605">605 — Sueldos y Salarios e Ingresos Asimilados a Salarios</option><option value="606">606 — Arrendamiento</option><option value="607">607 — Régimen de Enajenación o Adquisición de Bienes</option><option value="608">608 — Demás ingresos</option><option value="610">610 — Residentes en el Extranjero sin Establecimiento Permanente en México</option><option value="611">611 — Ingresos por Dividendos (socios y accionistas)</option><option value="612">612 — Personas Físicas con Actividades Empresariales y Profesionales</option><option value="614">614 — Ingresos por intereses</option><option value="615">615 — Régimen de los ingresos por obtención de premios</option><option value="616">616 — Sin obligaciones fiscales</option><option value="620">620 — Sociedades Cooperativas de Producción que optan por diferir sus ingresos</option><option value="621">621 — Incorporación Fiscal</option><option value="622">622 — Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras</option><option value="623">623 — Opcional para Grupos de Sociedades</option><option value="624">624 — Coordinados</option><option value="625">625 — Régimen de las Actividades Empresariales con ingresos a través de Plataformas Tecnológicas</option><option value="626">626 — Régimen Simplificado de Confianza</option></select><small>Debe coincidir con tu constancia fiscal. No se selecciona por defecto.</small></div><div class="field full"><label for="alta-identidad">¿Cómo deseas proporcionar tus datos fiscales?</label><select class="control" id="alta-identidad"><option value="pdf">Adjuntar constancia fiscal (PDF)</option><option value="manual" disabled>Capturar mis datos fiscales (sin PDF)</option></select></div>
+<div class="field" id="alta-rfc-field" hidden><label for="alta-rfc">RFC *</label><input class="control rfc" id="alta-rfc" name="rfc" maxlength="13" autocomplete="off" disabled></div>
+<div class="field" id="alta-rfc-confirmacion-field" hidden><label for="alta-rfc-confirmacion">Confirma tu RFC *</label><input class="control rfc" id="alta-rfc-confirmacion" name="rfc_confirmacion" maxlength="13" autocomplete="off" disabled></div>
+<div class="field full" id="alta-nombre-field" hidden><label for="alta-nombre">Nombre o razón social fiscal *</label><input class="control" id="alta-nombre" name="razon_social" maxlength="180" autocomplete="off" disabled></div>
+<div class="field full" id="alta-cp-field" hidden><label for="alta-cp">Código postal fiscal *</label><input class="control" id="alta-cp" name="codigo_postal" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" disabled></div>
+<div class="field full" id="alta-pdf-field"><label for="alta-constancia">Constancia de situación fiscal (PDF)<span class="required">*</span></label><input class="control" id="alta-constancia" name="constancia_archivo" type="file" accept=".pdf,application/pdf" required><small>Obligatoria: PDF digital original del SAT (máx. 2 MB) que muestre el idCIF de 11 dígitos. RFC y razón social se leen del archivo.</small></div>
 
          
 
@@ -3125,7 +3130,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
          <span>
 
-          Adjunté mi constancia fiscal PDF, revisé mi correo (teléfono opcional), y autorizo registrar mi alta de cliente en la estación seleccionada.
+          Revisé mi constancia o mis datos fiscales manuales, mi correo (teléfono opcional), y autorizo registrar mi alta de cliente en la estación seleccionada.
 
          </span>
 
@@ -4168,7 +4173,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
 
 
-    setCatalogs(INITIAL);$('receipt').hidden=true;$('tabs').hidden=false;selectTab('alta',true);
+    setCatalogs(INITIAL);syncAlta();$('receipt').hidden=true;$('tabs').hidden=false;selectTab('alta',true);
 
 
 
@@ -4232,6 +4237,21 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
 
   const MAX_CONSTANCIA=2*1024*1024;
+  function altaManual(){return $('alta-identidad').value==='manual';}
+  function syncAlta(){
+    const manual=altaManual();
+    for(const id of ['alta-rfc','alta-rfc-confirmacion','alta-nombre','alta-cp']){
+      $(id+'-field').hidden=!manual;$(id).disabled=!manual;$(id).required=manual;
+    }
+    $('alta-pdf-field').hidden=manual;
+    $('alta-constancia').disabled=manual;$('alta-constancia').required=!manual;
+    const rfc=$('alta-rfc'),confirm=$('alta-rfc-confirmacion');
+    rfc.value=rfc.value.toUpperCase();confirm.value=confirm.value.toUpperCase();
+    rfc.setCustomValidity(manual && !/^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$/.test(rfc.value.trim())?'Revisa el RFC.':'');
+    confirm.setCustomValidity(manual && rfc.value.trim()!==confirm.value.trim()?'Los RFC deben coincidir.':'');
+  }
+  $('alta-identidad').addEventListener('change',syncAlta);
+  for(const id of ['alta-rfc','alta-rfc-confirmacion'])$(id).addEventListener('input',syncAlta);
   function leerConstancia(file) {
     if(!file || !/\.pdf$/i.test(file.name||'') || file.size<200 || file.size>MAX_CONSTANCIA) {
       throw new Error('Adjunta la Constancia de Situación Fiscal original en PDF (máximo 2 MB).');
@@ -4277,6 +4297,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
 
 
+      if(kind==='alta')syncAlta();
       if(!form.reportValidity()) return;
 
 
@@ -4289,7 +4310,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
 
 
-      try { values.constancia_pdf=await leerConstancia(form.elements.constancia_archivo.files[0]); }
+      try { if(kind!=='alta' || !altaManual())values.constancia_pdf=await leerConstancia(form.elements.constancia_archivo.files[0]); }
       catch(error) { formError(kind,error.message); return; }
       delete values.constancia_archivo;
 
@@ -4437,7 +4458,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
 
 
-      csrf=data.csrf;serverSafe=data.modo_seguro===true;setCatalogs(data);ready=data.aceptando===true;
+      csrf=data.csrf;serverSafe=data.modo_seguro===true;setCatalogs(data);$('alta-identidad').querySelector('option[value=manual]').disabled=data.alta_rfc_manual!==true;syncAlta();ready=data.aceptando===true;
 
 
 

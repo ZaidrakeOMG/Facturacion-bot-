@@ -28,6 +28,8 @@ def normalizar_campo(campo: str, valor: str) -> str:
         # Admite mayúsculas y relleno FINAL de una máscara de longitud fija.
         # Un guion/espacio/underscore interior no se elimina ni se adivina.
         return texto.rstrip(' _').upper()
+    if campo == 'nombre':
+        return texto.upper()
     if campo == 'telefono':
         return ''.join(c for c in texto if c not in ' ()-')
     return texto

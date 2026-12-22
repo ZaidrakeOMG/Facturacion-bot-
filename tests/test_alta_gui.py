@@ -45,6 +45,14 @@ class GuiTests(unittest.TestCase):
     def ready(self):
         self.tab.holding=True;self.tab.service.pendiente=object();self.tab.reviewed.set(True)
     def test_pdf_phone_email_entries(self):self.assertEqual(len(self.tab.entries),3)
+    def test_manual_uses_name_and_postal_code_without_pdf(self):
+        self.tab.modo_identidad.set('Captura manual')
+        self.tab.rfc.set('AAA010101AAA');self.tab.rfc_confirm.set('AAA010101AAA')
+        self.tab.nombre_manual.set('EMPRESA DEMO');self.tab.cp_manual.set('01234')
+        self.tab.regimen.set('601 — General de Ley Personas Morales')
+        self.tab.email.set('cliente@example.com')
+        sol=self.tab._sol()
+        self.assertEqual((sol.idcif,sol.razon_social,sol.codigo_postal),('','EMPRESA DEMO','01234'))
     def test_safe_default_blocks_accept(self):
         self.ready();self.tab._sync_buttons();self.assertTrue(self.tab.btn_accept.instate(['disabled']))
     def test_prepare_button_enabled_initially(self):self.assertFalse(self.tab.btn_prepare.instate(['disabled']))

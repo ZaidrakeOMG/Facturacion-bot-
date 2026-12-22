@@ -297,7 +297,8 @@ class ColaOperaciones:
                     sol=AltaCliente.crear(data['estacion'],data['rfc'],data['idcif'],data.get('telefono',''),data['correo'],
                                            razon_social=data.get('razon_social',''),
                                            calle_constancia=data.get('calle_constancia',''),
-                                           regimen_fiscal=data.get('regimen_fiscal',''))
+                                           regimen_fiscal=data.get('regimen_fiscal',''),
+                                           codigo_postal=data.get('codigo_postal',''))
                     if job['accion']=='aceptar':
                         if self.cfg.get('app',{}).get('modo_prueba',True) is not False:raise ColaError('MODO SEGURO activo: no se pulsa Aceptar.')
                         result=self.alta.aceptar(sol,autorizado=True,inexistencia_revisada=True)
