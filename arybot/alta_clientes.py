@@ -140,6 +140,7 @@ class AltaClientes:
                 self.ui.consultar_idcif(main,form)
                 self._paso('ALTA EFECTIVO 5/7: esperando nombre y C. P. de la lupa (C. P. debajo del RFC).')
                 self.ui.esperar_fiscales(main,form,sol)
+            self._paso('ALTA EFECTIVO 5/7 [REG-VCL-4]: comprobando el selector fiscal de Polaris.')
             self.ui.seleccionar_regimen(main,form,sol.regimen_fiscal)
             self._paso('ALTA EFECTIVO 6/7: capturando Teléfono 1 y Correo Electrónico.')
             # Si se omite el teléfono, no se inventa ni se pega un sustituto.
@@ -936,8 +937,52 @@ class PantallaAlta:
             value=wrapper.selected_text()
             if value: return str(value).strip()
         except Exception: pass
-        try: return (self.wg.GetWindowText(h) or '').strip()
-        except Exception: return ''
+        try:
+            value=(self.wg.GetWindowText(h) or '').strip()
+            if value:return value
+        except Exception:pass
+        # Algunos controles pintan sólo parte de una descripción larga.
+        # Leer exclusivamente Value del selector, nunca Name ni sus hijos.
+        try:
+            uia=pmod.Desktop(backend='uia').window(handle=h).wrapper_object()
+            for consulta in (lambda:uia.iface_value.CurrentValue,
+                             lambda:uia.legacy_properties().get('Value')):
+                try:value=consulta()
+                except Exception:continue
+                if isinstance(value,str) and value.strip():return value.strip()
+        except Exception:pass
+        return ''
+
+    def _leer_regimen_cerrado(self,main,form,h):
+        """VCL puede pintar el valor sin publicarlo por WM_GETTEXT."""
+        valor=self._regimen_actual(h)
+        if valor:return valor
+        from .regimen_visual import leer_selector
+
+        def capturar():
+            r=self.bot._rect(h)
+            if (not self.bot._window_exists_visible(h)
+                    or not self.bot._is_descendant_or_same(form,h)
+                    or not self.bot._same_polaris_process(main,self.wg.GetForegroundWindow())
+                    or self._lista_regimen(main,form,h)):
+                raise AltaClienteError('No se puede leer el campo fiscal cerrado en Polaris.')
+            for x in (r.left+5,r.left+r.width//2,r.right-5):
+                under=self.wg.WindowFromPoint((x,r.top+r.height//2))
+                # WindowFromPoint omite los controles inhabilitados en Browse Record.
+                if not (self.bot._is_descendant_or_same(h,under) or
+                        (not self.wg.IsWindowEnabled(h) and self.bot._is_descendant_or_same(under,h))):
+                    raise AltaClienteError('Otra ventana tapa el campo fiscal de Polaris.')
+            return pmod.pyautogui.screenshot(region=(r.left,r.top,r.width,r.height))
+
+        # Volver a observar los píxeles después del OCR, que puede tardar
+        # en una VM. Nunca reutilizar la lectura de una captura anterior.
+        for _ in range(2):
+            imagen=capturar()
+            try:valor=leer_selector(imagen)
+            except (RuntimeError,ValueError) as exc:raise AltaClienteError(str(exc)) from exc
+            if imagen==capturar():return valor
+            time.sleep(.12)
+        raise AltaClienteError('El valor fiscal cambió durante la lectura. No se confirma la selección.')
 
     def _verificar_foco_regimen(self,main,form,h):
         pmod.pyautogui.failSafeCheck()
@@ -958,14 +1003,24 @@ class PantallaAlta:
     def _enfocar_regimen(self,main,form,h):
         if self._regimen_control(main,form)!=h:
             raise AltaClienteError('El selector Régimen Fiscal cambió. No se selecciona otro control.')
+        lista=self._lista_regimen(main,form,h)
+        if lista:
+            self._verificar_foco_regimen(main,form,h)
+            return lista
         r=self.bot._rect(h)
         x=r.left+r.width//2; y=r.top+r.height//2
         under=self.wg.WindowFromPoint((x,y))
         if under!=h and not self.bot._is_descendant_or_same(h,under):
             raise AltaClienteError('No se puede hacer clic en el selector Régimen Fiscal.')
         pmod.pyautogui.click(x,y)
-        time.sleep(.2)
-        self._verificar_foco_regimen(main,form,h)
+        # En TDBLookupComboBox el primer clic ya despliega el catálogo.
+        # Esperar a que se pinte en la VM antes de probar cualquier tecla.
+        for _ in range(8):
+            time.sleep(.12)
+            self._verificar_foco_regimen(main,form,h)
+            lista=self._lista_regimen(main,form,h)
+            if lista:return lista
+        return None
 
     @staticmethod
     def _lista_combo_windows(h):
@@ -990,7 +1045,8 @@ class PantallaAlta:
 
         TDBLookupComboBox de VCL puede mostrar TPopupDataList en una ventana
         independiente; CB_GETDROPPEDSTATE y el texto del combo no lo acreditan.
-        Se exige PID, clase conocida, geometría anclada y un punto no cubierto.
+        Se exige PID, geometría anclada, ventana visible y puntos no cubiertos.
+        Para los controles personalizados se verifica también el estilo Win32.
         """
         r=self.bot._rect(h)
         candidatos=set(self.bot._enum())
@@ -1011,9 +1067,6 @@ class PantallaAlta:
             if not self.bot._window_exists_visible(lista) or not self.bot._same_polaris_process(main,lista):
                 continue
             cls=self.bot._class_name(lista).upper()
-            if not (lista==nativa or cls in ('COMBOLBOX','LISTBOX','TLISTBOX')
-                    or 'POPUPLIST' in cls or 'POPUPDATALIST' in cls or 'LOOKUPLIST' in cls):
-                continue
             z=self.bot._rect(lista)
             # Un dropdown puede desplegarse arriba o abajo; no es una lista
             # ajena dentro del formulario ni un diálogo de confirmación.
@@ -1022,6 +1075,23 @@ class PantallaAlta:
                     or not r.height*1.5<=z.height<=600
                     or min(abs(z.top-r.bottom),abs(z.bottom-r.top))>tol):
                 continue
+            conocida=(lista==nativa or cls in ('COMBOLBOX','LISTBOX','TLISTBOX')
+                      or 'POPUPLIST' in cls or 'POPUPDATALIST' in cls or 'LOOKUPLIST' in cls)
+            if not conocida:
+                # Algunas versiones VCL crean una ventana auxiliar con una
+                # clase propia. Nunca aceptar un diálogo ni sólo la posición.
+                if not cls.startswith('T'):continue
+                try: estilo=self.wg.GetWindowLong(lista,-16)  # GWL_STYLE
+                except Exception:continue
+                if (not (estilo & 0x80000000) or (estilo & 0x00C00000)==0x00C00000
+                        or not ('LIST' in cls or (estilo & 0x00200000))
+                        or abs(z.left-r.left)>4 or abs(z.right-r.right)>4
+                        or min(abs(z.top-r.bottom),abs(z.bottom-r.top))>4
+                        or not 2*r.height<=z.height<=20*r.height):
+                    continue
+                if not all(self.bot._is_descendant_or_same(lista,self.wg.WindowFromPoint(
+                        (z.left+z.width//4,y))) for y in (z.top+5,z.bottom-5)):
+                    continue
             if not self.wg.IsWindowEnabled(lista): continue
             punto=(z.left+min(z.width//2,r.width//2),z.top+z.height//2)
             under=self.wg.WindowFromPoint(punto)
@@ -1066,22 +1136,14 @@ class PantallaAlta:
         lista=self._lista_regimen(main,form,h)
         if lista:return lista
         intentos=[]
-        # El clic a la flecha se observó sin desplegar la lista en la VM.
-        # F4 y Alt+Abajo actúan sobre el combo enfocado. En VCL Home/Down
-        # también puede activar el selector; ninguna de esas teclas guarda.
-        for accion in ('f4','alt+down','down','flecha'):
+        # Nunca hacer un segundo clic en la flecha. Volvería a cerrar el
+        # catálogo que acaba de abrir el clic en el cuerpo del control.
+        for accion in ('f4','alt+down'):
             self._verificar_foco_regimen(main,form,h)
             lista=self._lista_regimen(main,form,h)
             if lista:return lista
             if accion=='alt+down':
                 pmod.pyautogui.hotkey('alt','down')
-            elif accion=='flecha':
-                r=self.bot._rect(h)
-                xy=(r.right-max(3,r.height//3),(r.top+r.bottom)//2)
-                under=self.wg.WindowFromPoint(xy)
-                if under!=h and not self.bot._is_descendant_or_same(h,under):
-                    raise AltaClienteError('No se identificó la flecha de Régimen Fiscal.')
-                pmod.pyautogui.click(*xy)
             else:pmod.pyautogui.press(accion)
             for _ in range(5):
                 time.sleep(.15)
@@ -1107,7 +1169,7 @@ class PantallaAlta:
             pmod.pyautogui.press(tecla);time.sleep(.2)
             self._verificar_foco_regimen(main,form,h)
             if self._lista_regimen(main,form,h):return False
-            actual=normalizar_regimen(self._regimen_actual(h))
+            actual=normalizar_regimen(self._leer_regimen_cerrado(main,form,h))
             if self._coincide_regimen(actual,objetivo):return True
             if tecla=='home':vistos={actual}
             elif tecla=='down':
@@ -1133,13 +1195,16 @@ class PantallaAlta:
             self._verificar_foco_regimen(main,form,h)
             if self._lista_regimen(main,form,h) is None:
                 time.sleep(.18)
-                return normalizar_regimen(self._regimen_actual(h))
+                return normalizar_regimen(self._leer_regimen_cerrado(main,form,h))
             time.sleep(.12)
         raise AltaClienteError('Polaris no cerró la lista fiscal al confirmar. No se pulsa Aceptar.')
 
     @staticmethod
     def _coincide_regimen(actual,objetivo):
-        return bool(actual and (actual==objetivo or actual.endswith(objetivo)))
+        if actual==objetivo and objetivo:return True
+        from .regimen_fiscal import REGIMENES
+        return (actual[:3] in REGIMENES and actual[3:]==objetivo
+                and normalizar_regimen(texto_regimen(actual[:3]))==objetivo)
 
     def _regimen_por_teclado(self,main,form,h,objetivo):
         """VCL conserva el texto ANTERIOR mientras se navega el desplegable.
@@ -1153,6 +1218,11 @@ class PantallaAlta:
         # en VCL ese clic puede abrir/cerrar la lista y cambiar el resaltado.
         self._verificar_foco_regimen(main,form,h)
         lista=self._abrir_lista_regimen(main,form,h)
+        self._seleccionar_lista_abierta(main,form,h,lista,objetivo)
+
+    def _seleccionar_lista_abierta(self,main,form,h,lista,objetivo):
+        # Conservar el mismo HWND hasta confirmar. Si se cierra antes
+        # de tiempo, _tecla_lista_regimen impide enviar Enter al formulario.
         try:
             from .factura_captura import LecturaCombo
             items=LecturaCombo().opciones(h)
@@ -1197,10 +1267,10 @@ class PantallaAlta:
         h=self._regimen_control(main,form,para_captura=False)
         if self._lista_regimen(main,form,h):
             raise AltaClienteError('El Régimen Fiscal sigue desplegado: no se confirmó su selección.')
-        actual=self._regimen_actual(h)
+        actual=self._leer_regimen_cerrado(main,form,h)
         expected=normalizar_regimen(texto_regimen(clave))
         normal=normalizar_regimen(actual)
-        if not normal or not (normal==expected or normal.endswith(expected)):
+        if not self._coincide_regimen(normal,expected):
             raise AltaClienteError(
                 'El Régimen Fiscal de Polaris no coincide con el seleccionado en la solicitud. '
                 'No se pulsará Aceptar. Verifica el valor en la pantalla.')
@@ -1215,41 +1285,49 @@ class PantallaAlta:
         h=self._regimen_control(main,form)
         objetivo=normalizar_regimen(texto_regimen(clave))
         actual=normalizar_regimen(self._regimen_actual(h))
-        if actual==objetivo or actual.endswith(objetivo):
+        if self._coincide_regimen(actual,objetivo):
             return self.verificar_regimen(main,form,clave)
-        self._enfocar_regimen(main,form,h)
+        lista=None
         try:
-            w=pmod.Desktop(backend='win32').window(handle=h).wrapper_object()
-            opciones=list(w.item_texts())
-            similares=[item for item in opciones if
-                       normalizar_regimen(item)==objetivo or
-                       normalizar_regimen(item).endswith(objetivo)]
-            if len(similares)!=1:
-                raise ValueError('No se encontró la opción exacta en el combo.')
-            self._verificar_foco_regimen(main,form,h)
-            w.select(similares[0])
-            time.sleep(.2)
+            lista=self._enfocar_regimen(main,form,h)
+            if isinstance(lista,int) and lista:
+                # No tocar la interfaz estándar mientras la lista está
+                # abierta: algunos wrappers vuelven a activar el formulario.
+                self._seleccionar_lista_abierta(main,form,h,lista,objetivo)
+            else:
+                self._seleccionar_combo_cerrado(main,form,h,objetivo)
             self.verificar_regimen(main,form,clave)
         except Exception as exc:
-            # El control puede ser un combo VCL que no expone la interfaz
-            # Win32 estándar. No se recurre a coordenadas ni índices a ciegas.
-            self.bot.log('ALTA: selección estándar del régimen no confirmada; verificando el combo mediante teclado.')
-            try:
-                if not self._seleccionar_regimen_cerrado(main,form,h,objetivo):
-                    self._regimen_por_teclado(main,form,h,objetivo)
-                self.verificar_regimen(main,form,clave)
-            except Exception as key_exc:
-                self._diagnosticar_controles(form,'regimen')
-                raise AltaClienteError(
-                    'No se pudo seleccionar automáticamente el Régimen Fiscal '+clave+
-                    ' en Polaris. Revísalo manualmente; NO se guardó el alta. '+str(key_exc)) from key_exc
-        # Igual que al salir del C. P., confirmar el régimen DESPUÉS de salir
-        # del combo y antes de capturar el contacto/solicitar Aceptar.
+            self._diagnosticar_controles(form,'regimen')
+            if 'diagnostico_regimen_popup.json' not in str(exc):
+                self._diagnosticar_popup_regimen(main,form,h,[{'accion':'seleccionar','lista_detectada':bool(lista)}])
+            raise AltaClienteError(
+                'No se pudo seleccionar automáticamente el Régimen Fiscal '+clave+
+                ' en Polaris. Revísalo manualmente; NO se guardó el alta. '+str(exc)) from exc
+        # La salida del combo puede disparar una nueva validación en Polaris.
         correo,_,_=self._field(main,form,'correo')
         self._enfocar_campo(main,form,'correo',correo)
         time.sleep(.2)
         self.verificar_regimen(main,form,clave)
         self.exigir_nuevo(main,form)
+
+    def _seleccionar_combo_cerrado(self,main,form,h,objetivo):
+        try:
+            w=pmod.Desktop(backend='win32').window(handle=h).wrapper_object()
+            opciones=list(w.item_texts())
+        except Exception:
+            opciones=[]
+        similares=[i for i in opciones if self._coincide_regimen(normalizar_regimen(i),objetivo)]
+        if len(similares)==1:
+            self._verificar_foco_regimen(main,form,h)
+            try:w.select(similares[0])
+            except Exception:
+                self.bot.log('ALTA: el selector no admite selección nativa. Se comprobará el foco antes de navegar.')
+            else:
+                time.sleep(.2)
+                return
+        if not self._seleccionar_regimen_cerrado(main,form,h,objetivo):
+            self._regimen_por_teclado(main,form,h,objetivo)
 
     def consultar_idcif(self,main,form):
         self._guard(main,form)
