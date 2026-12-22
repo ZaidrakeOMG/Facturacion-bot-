@@ -947,8 +947,12 @@ class PantallaAlta:
             raise AltaClienteError('El selector Régimen Fiscal cambió o se bloqueó.')
         focus=self._focus_handle(form)
         fg=self.wg.GetForegroundWindow()
-        if (not fg or not self.bot._same_polaris_process(main,fg)
-                or (focus!=h and not (focus and self.bot._is_descendant_or_same(h,focus)))):
+        en_selector=bool(focus and (focus==h or self.bot._is_descendant_or_same(h,focus)))
+        if not en_selector and focus:
+            # Algunos combos entregan el foco a su ventana de lista.
+            lista=self._lista_regimen(main,form,h)
+            en_selector=bool(lista and (focus==lista or self.bot._is_descendant_or_same(lista,focus)))
+        if not fg or not self.bot._same_polaris_process(main,fg) or not en_selector:
             raise AltaClienteError('El selector Régimen Fiscal perdió el foco. No se envían teclas.')
 
     def _enfocar_regimen(self,main,form,h):
@@ -963,6 +967,24 @@ class PantallaAlta:
         time.sleep(.2)
         self._verificar_foco_regimen(main,form,h)
 
+    @staticmethod
+    def _lista_combo_windows(h):
+        """GetComboBoxInfo vincula la lista real al HWND, sin suponer clases VCL."""
+        try:
+            import ctypes
+            from ctypes import wintypes as wt
+            class INFO(ctypes.Structure):
+                _fields_=[('cbSize',wt.DWORD),('rcItem',wt.RECT),('rcButton',wt.RECT),
+                          ('stateButton',wt.DWORD),('hwndCombo',wt.HWND),
+                          ('hwndItem',wt.HWND),('hwndList',wt.HWND)]
+            api=ctypes.WinDLL('user32',use_last_error=True).GetComboBoxInfo
+            api.argtypes=[wt.HWND,ctypes.POINTER(INFO)];api.restype=wt.BOOL
+            info=INFO();info.cbSize=ctypes.sizeof(info)
+            if api(h,ctypes.byref(info)) and info.hwndCombo==h:
+                return info.hwndList or None
+        except Exception:pass
+        return None
+
     def _lista_regimen(self,main,form,h):
         """Devuelve SOLO un popup de lista visible asociado al combo fiscal.
 
@@ -972,6 +994,8 @@ class PantallaAlta:
         """
         r=self.bot._rect(h)
         candidatos=set(self.bot._enum())
+        nativa=self._lista_combo_windows(h)
+        if nativa: candidatos.add(nativa)
         # También detecta listas hijas que EnumWindows no devuelve.
         x=r.left+r.width//2
         for dy in (3,8,16):
@@ -987,14 +1011,14 @@ class PantallaAlta:
             if not self.bot._window_exists_visible(lista) or not self.bot._same_polaris_process(main,lista):
                 continue
             cls=self.bot._class_name(lista).upper()
-            if not (cls in ('COMBOLBOX','LISTBOX','TLISTBOX','TPOPUPLISTBOX')
-                    or 'POPUPDATALIST' in cls or 'DBLOOKUPLIST' in cls):
+            if not (lista==nativa or cls in ('COMBOLBOX','LISTBOX','TLISTBOX')
+                    or 'POPUPLIST' in cls or 'POPUPDATALIST' in cls or 'LOOKUPLIST' in cls):
                 continue
             z=self.bot._rect(lista)
             # Un dropdown puede desplegarse arriba o abajo; no es una lista
             # ajena dentro del formulario ni un diálogo de confirmación.
-            tol=max(5,r.height//2)
-            if (abs(z.left-r.left)>tol or not r.width*.8<=z.width<=r.width*2.5
+            tol=max(8,r.height)
+            if (abs(z.left-r.left)>tol or not r.width*.75<=z.width<=r.width*2.5
                     or not r.height*1.5<=z.height<=600
                     or min(abs(z.top-r.bottom),abs(z.bottom-r.top))>tol):
                 continue
@@ -1007,23 +1031,89 @@ class PantallaAlta:
             raise AltaClienteError('Hay más de una lista fiscal visible. No se confirma una opción.')
         return validos[0] if validos else None
 
+    def _ventanas_cerca_regimen(self,main,h):
+        """Metadatos de ventanas cercanas, incluso cuando no son listas reconocidas."""
+        try:
+            r=self.bot._rect(h);rows=[];hs=set(self.bot._enum())
+            for dy in (4,10,20):
+                for y in (r.bottom+dy,r.top-dy):
+                    popup=self.wg.WindowFromPoint((r.left+r.width//2,y))
+                    if popup:hs.add(popup)
+            for ventana in hs:
+                if not self.bot._window_exists_visible(ventana) or not self.bot._same_polaris_process(main,ventana):continue
+                z=self.bot._rect(ventana)
+                if z.right<r.left or z.left>r.right or z.top>r.bottom+600 or z.bottom<r.top-600:continue
+                rows.append({'clase':self.bot._class_name(ventana),'habilitado':bool(self.wg.IsWindowEnabled(ventana)),
+                             'rect_relativo_combo':[z.left-r.left,z.top-r.top,z.right-r.left,z.bottom-r.top]})
+            return rows
+        except Exception:return []
+
+    def _diagnosticar_popup_regimen(self,main,form,h,intentos):
+        """Clases y geometría únicamente, incluso ventanas popup fuera del MDI."""
+        try:
+            r=self.bot._rect(h)
+            data={'selector':self.bot._class_name(h),'tamano':[r.width,r.height],
+                  'intentos':intentos,'ventanas':self._ventanas_cerca_regimen(main,h),
+                  'nota':'Sin textos de controles ni datos fiscales.'}
+            path=Path(self.bot.base)/'logs'/'diagnostico_regimen_popup.json'
+            path.parent.mkdir(parents=True,exist_ok=True)
+            temp=path.with_suffix('.json.tmp');temp.write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding='utf-8');temp.replace(path)
+            self.bot.log('ALTA: diagnóstico de apertura en logs/diagnostico_regimen_popup.json (sin datos fiscales).')
+        except Exception:pass
+
     def _abrir_lista_regimen(self,main,form,h):
         self._verificar_foco_regimen(main,form,h)
         lista=self._lista_regimen(main,form,h)
-        if lista: return lista
-        r=self.bot._rect(h)
-        xy=(r.right-max(5,r.height//2),(r.top+r.bottom)//2)
-        under=self.wg.WindowFromPoint(xy)
-        if under!=h and not self.bot._is_descendant_or_same(h,under):
-            raise AltaClienteError('No se identificó la flecha de Régimen Fiscal.')
-        pmod.pyautogui.click(*xy)
-        end=time.monotonic()+1.5
-        while time.monotonic()<end:
+        if lista:return lista
+        intentos=[]
+        # El clic a la flecha se observó sin desplegar la lista en la VM.
+        # F4 y Alt+Abajo actúan sobre el combo enfocado. En VCL Home/Down
+        # también puede activar el selector; ninguna de esas teclas guarda.
+        for accion in ('f4','alt+down','down','flecha'):
             self._verificar_foco_regimen(main,form,h)
             lista=self._lista_regimen(main,form,h)
-            if lista: return lista
-            time.sleep(.12)
-        raise AltaClienteError('No se confirmó una lista desplegada de Régimen Fiscal. No se pulsa Enter.')
+            if lista:return lista
+            if accion=='alt+down':
+                pmod.pyautogui.hotkey('alt','down')
+            elif accion=='flecha':
+                r=self.bot._rect(h)
+                xy=(r.right-max(3,r.height//3),(r.top+r.bottom)//2)
+                under=self.wg.WindowFromPoint(xy)
+                if under!=h and not self.bot._is_descendant_or_same(h,under):
+                    raise AltaClienteError('No se identificó la flecha de Régimen Fiscal.')
+                pmod.pyautogui.click(*xy)
+            else:pmod.pyautogui.press(accion)
+            for _ in range(5):
+                time.sleep(.15)
+                self._verificar_foco_regimen(main,form,h)
+                lista=self._lista_regimen(main,form,h)
+                if lista:return lista
+            intentos.append({'accion':accion,'ventanas':self._ventanas_cerca_regimen(main,h)})
+        self._diagnosticar_popup_regimen(main,form,h,intentos)
+        raise AltaClienteError('No se confirmó una lista desplegada de Régimen Fiscal. No se pulsa Enter. Revisa logs/diagnostico_regimen_popup.json.')
+
+    def _seleccionar_regimen_cerrado(self,main,form,h,objetivo):
+        """Primero intentar las teclas directas del combo sin abrirlo a ciegas.
+
+        Home/End/Down solo cambian la selección; jamás se usa Enter aquí.
+        Si VCL abre el popup, el flujo especializado confirmará la lista.
+        """
+        self._verificar_foco_regimen(main,form,h)
+        if self._lista_regimen(main,form,h):return False
+        vistos=set()
+        for tecla in ('end','home',*('down' for _ in range(38))):
+            self._verificar_foco_regimen(main,form,h)
+            if self._lista_regimen(main,form,h):return False
+            pmod.pyautogui.press(tecla);time.sleep(.2)
+            self._verificar_foco_regimen(main,form,h)
+            if self._lista_regimen(main,form,h):return False
+            actual=normalizar_regimen(self._regimen_actual(h))
+            if self._coincide_regimen(actual,objetivo):return True
+            if tecla=='home':vistos={actual}
+            elif tecla=='down':
+                if not actual or actual in vistos:return False
+                vistos.add(actual)
+        return False
 
     def _tecla_lista_regimen(self,main,form,h,lista,tecla):
         if tecla not in ('home','end','down','enter'):
@@ -1145,7 +1235,8 @@ class PantallaAlta:
             # Win32 estándar. No se recurre a coordenadas ni índices a ciegas.
             self.bot.log('ALTA: selección estándar del régimen no confirmada; verificando el combo mediante teclado.')
             try:
-                self._regimen_por_teclado(main,form,h,objetivo)
+                if not self._seleccionar_regimen_cerrado(main,form,h,objetivo):
+                    self._regimen_por_teclado(main,form,h,objetivo)
                 self.verificar_regimen(main,form,clave)
             except Exception as key_exc:
                 self._diagnosticar_controles(form,'regimen')

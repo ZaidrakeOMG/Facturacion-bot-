@@ -34,6 +34,51 @@ class TransicionPostalTests(TestCase):
         with patch('arybot.alta_clientes.time.sleep'), self.assertRaisesRegex(AltaClienteError,'idCIF'):
             ui.validar_codigo_postal_manual(1,2,'01234')
 
+    def test_regimen_cerrado_end_confirma_opcion_sin_enter(self):
+        import arybot.alta_clientes as m
+        ui=PantallaAlta.__new__(PantallaAlta);ui._verificar_foco_regimen=Mock()
+        ui._lista_regimen=Mock(return_value=None)
+        ui._regimen_actual=Mock(return_value='REGIMEN SIMPLIFICADO DE CONFIANZA')
+        keys=Mock()
+        with patch.object(m.pmod,'pyautogui',keys,create=True),patch('arybot.alta_clientes.time.sleep'):
+            self.assertTrue(ui._seleccionar_regimen_cerrado(1,2,3,'REGIMENSIMPLIFICADODECONFIANZA'))
+        keys.press.assert_called_once_with('end')
+
+    def test_regimen_cerrado_busca_valor_intermedio_sin_guardar(self):
+        import arybot.alta_clientes as m
+        ui=PantallaAlta.__new__(PantallaAlta);ui._verificar_foco_regimen=Mock();ui._lista_regimen=Mock(return_value=None)
+        ui._regimen_actual=Mock(side_effect=['REGIMEN SIMPLIFICADO DE CONFIANZA','GENERAL DE LEY PERSONAS MORALES','ARRENDAMIENTO'])
+        keys=Mock()
+        with patch.object(m.pmod,'pyautogui',keys,create=True),patch('arybot.alta_clientes.time.sleep'):
+            self.assertTrue(ui._seleccionar_regimen_cerrado(1,2,3,'ARRENDAMIENTO'))
+        self.assertEqual([c.args for c in keys.press.call_args_list],[('end',),('home',),('down',)])
+
+    def test_regimen_si_tecla_abre_lista_cede_a_verificacion_especializada(self):
+        import arybot.alta_clientes as m
+        ui=PantallaAlta.__new__(PantallaAlta);ui._verificar_foco_regimen=Mock()
+        ui._lista_regimen=Mock(side_effect=[None,None,20]);ui._regimen_actual=Mock();keys=Mock()
+        with patch.object(m.pmod,'pyautogui',keys,create=True),patch('arybot.alta_clientes.time.sleep'):
+            self.assertFalse(ui._seleccionar_regimen_cerrado(1,2,3,'REGIMENSIMPLIFICADODECONFIANZA'))
+        keys.press.assert_called_once_with('end');ui._regimen_actual.assert_not_called()
+
+    def test_regimen_apertura_alternativa_f4_si_no_hay_dropdown(self):
+        import arybot.alta_clientes as m
+        ui=PantallaAlta.__new__(PantallaAlta);ui._verificar_foco_regimen=Mock()
+        state={'open':False};ui._lista_regimen=Mock(side_effect=lambda *a:20 if state['open'] else None)
+        keys=Mock();keys.press.side_effect=lambda key:state.update(open=key=='f4')
+        with patch.object(m.pmod,'pyautogui',keys,create=True),patch('arybot.alta_clientes.time.sleep'):
+            self.assertEqual(ui._abrir_lista_regimen(1,2,3),20)
+        keys.press.assert_called_once_with('f4');keys.click.assert_not_called()
+
+    def test_regimen_apertura_alt_abajo_si_f4_no_abre(self):
+        import arybot.alta_clientes as m
+        ui=PantallaAlta.__new__(PantallaAlta);ui._verificar_foco_regimen=Mock();ui._ventanas_cerca_regimen=Mock(return_value=[])
+        state={'open':False};ui._lista_regimen=Mock(side_effect=lambda *a:20 if state['open'] else None)
+        keys=Mock();keys.hotkey.side_effect=lambda *keys:state.update(open=True)
+        with patch.object(m.pmod,'pyautogui',keys,create=True),patch('arybot.alta_clientes.time.sleep'):
+            self.assertEqual(ui._abrir_lista_regimen(1,2,3),20)
+        keys.press.assert_called_once_with('f4');keys.hotkey.assert_called_once_with('alt','down');keys.click.assert_not_called()
+
     def test_combo_vcl_conserva_etiqueta_anterior_hasta_confirmar(self):
         import arybot.alta_clientes as m
         ui=PantallaAlta.__new__(PantallaAlta)
