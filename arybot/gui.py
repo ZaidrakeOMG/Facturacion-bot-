@@ -11,7 +11,8 @@ from .gmail_client import GmailClient, NeedGmailAuth, WrongGmailAccount
 from .polaris import PolarisBot, PolarisError
 from .processor import Processor
 from .worker import BotWorker
-from .parser import Solicitud, normalize_payment, normalize_cfdi_usage, normalize_station, normalize_ticket_date, STATIONS, USO_CFDI
+from .parser import (Solicitud, normalize_payment, normalize_cfdi_usage, normalize_station,
+                     fecha_facturable_portal, fecha_minima_facturable, STATIONS, USO_CFDI)
 from .ocr_ticket import find_tesseract
 from .alta_gui import AltaClientesTab
 from .alertas import AlertasInternas
@@ -152,12 +153,10 @@ class SelectorFecha(ttk.Frame):
 
     def _elegir(self, day):
         chosen = date(self._shown_year, self._shown_month, int(day))
-        if chosen > date.today():
-            messagebox.showwarning(
-                "Fecha del ticket",
-                "No puedes seleccionar una fecha futura.",
-                parent=self._popup
-            )
+        try:
+            fecha_facturable_portal(chosen.isoformat())
+        except ValueError as exc:
+            messagebox.showwarning("Fecha del ticket", str(exc), parent=self._popup)
             return
         self.variable.set(chosen.strftime("%d/%m/%Y"))
         self._cerrar()
@@ -196,6 +195,7 @@ class SelectorFecha(ttk.Frame):
         cal = calendar.Calendar(firstweekday=6)
         weeks = cal.monthdayscalendar(self._shown_year, self._shown_month)
         today = date.today()
+        earliest = fecha_minima_facturable(today)
         selected = self._parse(self.variable.get())
 
         for row_idx, week in enumerate(weeks, start=2):
@@ -214,7 +214,7 @@ class SelectorFecha(ttk.Frame):
                 if selected == current:
                     label = f"[{day_num}]"
 
-                state = "disabled" if current > today else "normal"
+                state = "normal" if earliest <= current <= today else "disabled"
                 ttk.Button(
                     frame,
                     text=label,
@@ -430,6 +430,8 @@ class App:
                                or self.test_rfc.get())).grid(row=row+2,column=3,sticky='w')
             elif row==3:
                 w=SelectorFecha(self.tab_test, vars[row], width=45)
+                ttk.Label(self.tab_test, text="72 horas por fecha. Hoy y hasta 3 días atrás del mismo mes.",
+                          wraplength=220).grid(row=row+2,column=3,sticky="w")
             elif row==4:
                 w=ttk.Combobox(self.tab_test,textvariable=vars[row],values=["EFECTIVO","TARJETA DE CREDITO","TARJETA DE DEBITO","TRANSFERENCIA"],width=45)
             elif row==5:

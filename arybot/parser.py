@@ -120,7 +120,7 @@ def detect_station(text: str) -> str:
     return ""
 
 
-def normalize_ticket_date(value: str) -> str:
+def normalize_ticket_date(value: str, *, hoy: date | None = None) -> str:
     """Normaliza fecha de ticket a YYYY-MM-DD. Acepta YYYY-MM-DD o DD/MM/YYYY."""
     raw=str(value or '').strip()
     if not raw:
@@ -133,36 +133,31 @@ def normalize_ticket_date(value: str) -> str:
             pass
     if parsed is None:
         raise ValueError('La fecha del ticket debe tener formato DD/MM/AAAA.')
-    if parsed > date.today():
+    if parsed > (hoy or date.today()):
         raise ValueError('La fecha del ticket no puede ser futura.')
     return parsed.isoformat()
 
 
-def fecha_facturable_portal(value: str, *, hoy: date | None = None) -> str:
-    """Comprueba el margen seguro cuando solo se conoce el día del ticket.
+def fecha_minima_facturable(hoy: date) -> date:
+    """El plazo de 72 horas se cuenta por fecha y se corta al cambiar de mes."""
+    return hoy.replace(day=max(1, hoy.day - 3))
 
-    Polaris limita a 72 horas, pero el formulario público solo transmite
-    una FECHA (sin hora de compra). Aceptar el día de hace tres fechas
-    podría superar las 72 horas dependiendo de la hora de la operación.
-    Por eso el autoservicio acepta hoy y dos días anteriores, dentro
-    del mismo mes. No se manipula ni sustituye la fecha original.
-    """
-    from datetime import timedelta
-    iso=normalize_ticket_date(value)
+
+def fecha_facturable_portal(value: str, *, hoy: date | None = None) -> str:
+    """Admite hoy y hasta tres días atrás, sin modificar la fecha del ticket."""
+    referencia=hoy or date.today()
+    iso=normalize_ticket_date(value, hoy=referencia)
     if not iso:
         raise ValueError('Falta la fecha del ticket.')
-    referencia=hoy or date.today()
     compra=date.fromisoformat(iso)
     if compra.year!=referencia.year or compra.month!=referencia.month:
-        raise ValueError('El portal solo permite tickets del mes actual.')
-    if compra>referencia:
-        raise ValueError('La fecha del ticket no puede ser futura.')
-    if compra<referencia-timedelta(days=2):
+        raise ValueError('El portal solo permite tickets del mes actual. Consulta a Facturación para revisar tu ticket.')
+    desde=fecha_minima_facturable(referencia)
+    if compra<desde:
         raise ValueError(
-            'La factura debe solicitarse dentro de las 72 horas. '
-            'Como el portal no conoce la hora de la compra, solo admite hoy '
-            'y los dos días anteriores para evitar el rechazo de Polaris. '
-            'Si tu ticket es de hace tres días, consulta a Facturación.')
+            'El ticket está fuera del plazo de 72 horas del portal. '
+            f'Hoy se aceptan fechas del {desde:%d/%m/%Y} al {referencia:%d/%m/%Y}, '
+            'sin importar la hora de compra. Consulta a Facturación para revisar tu ticket.')
     return iso
 
 

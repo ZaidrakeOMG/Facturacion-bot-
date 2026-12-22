@@ -14,7 +14,7 @@
 
   <meta content="no-referrer" name="referrer"/>
 
-  <meta content="default-src 'none'; base-uri 'self'; form-action 'none'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-Tm2BRss7CCi2EHIFsPp8Eq1id4Nsd4sZ+ZydEzE/emw='" http-equiv="Content-Security-Policy"/>
+  <meta content="default-src 'none'; base-uri 'self'; form-action 'none'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-YArM/LkF785orC2paPcmNLlAYp1ELP6LhKVEQETZISM='" http-equiv="Content-Security-Policy"/>
 
   <title>
 
@@ -2798,7 +2798,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
           <small>
 
-           Selecciona la fecha impresa en el ticket. Se permite hoy y los 3 días anteriores.
+           El plazo de 72 horas se cuenta por fecha. Elige la fecha del ticket, de hoy o de los tres días anteriores del mismo mes, sin importar la hora.
 
           </small>
 
@@ -3612,131 +3612,32 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
   // FECHA DEL TICKET
 
-  // Permitido: HOY + los 3 días anteriores
-
-  // Ejemplo si hoy es 01/10: 01/10, 30/09, 29/09 y 28/09
-
-  // ============================================================
-
+  // Se compara el día de las estaciones de ARY, aunque el teléfono esté en otra zona.
   const dateInput = $('factura-fecha');
-
-
-
-  function localISO(d) {
-
-
-
-    const y=d.getFullYear();
-
-
-
-    const m=String(d.getMonth()+1).padStart(2,'0');
-
-
-
-    const day=String(d.getDate()).padStart(2,'0');
-
-
-
-    return `${y}-${m}-${day}`;
-
-
-
+  const aryCalendar = new Intl.DateTimeFormat('es-MX', {
+    timeZone:'America/Mexico_City', year:'numeric', month:'2-digit', day:'2-digit'
+  });
+  function ticketDateWindow() {
+    const {year,month,day}=Object.fromEntries(
+      aryCalendar.formatToParts(new Date()).map(part=>[part.type,part.value])
+    );
+    const prefix=year+'-'+month+'-';
+    const firstDay=Math.max(1, Number(day)-3);
+    return {earliest:prefix+String(firstDay).padStart(2,'0'), today:prefix+day};
   }
-
-
-
+  function ticketDateIsAllowed(value, range=ticketDateWindow()) {
+    // Con extremos del mismo mes, el orden ISO también descarta días inexistentes.
+    return /^\d{4}-\d{2}-\d{2}$/.test(value||'') && value>=range.earliest && value<=range.today;
+  }
   function configureTicketDate() {
-
-
-
     if(!dateInput) return;
-
-
-
-    const today=new Date();
-
-
-
-    today.setHours(12,0,0,0);
-
-
-
-    const minDate=new Date(today);
-
-
-
-    minDate.setDate(minDate.getDate()-3);
-
-
-
-    const maxDate=new Date(today);
-
-
-
-    maxDate.setDate(maxDate.getDate());
-
-
-
-    dateInput.min=localISO(minDate);
-
-
-
-    dateInput.max=localISO(maxDate);
-
-
-
+    const {earliest,today}=ticketDateWindow();
+    dateInput.min=earliest;
+    dateInput.max=today;
   }
-
-
-
-  function ticketDateIsAllowed(value) {
-
-
-
-    if(!value) return false;
-
-
-
-    const picked=new Date(value+'T12:00:00');
-
-
-
-    if(Number.isNaN(picked.getTime())) return false;
-
-
-
-    const today=new Date();
-
-
-
-    today.setHours(12,0,0,0);
-
-
-
-    const minDate=new Date(today);
-
-
-
-    minDate.setDate(minDate.getDate()-3);
-
-
-
-    const maxDate=new Date(today);
-
-
-
-    maxDate.setDate(maxDate.getDate());
-
-
-
-    return picked>=minDate && picked<=maxDate;
-
-
-
-  }
-
-
+  dateInput?.addEventListener('focus',configureTicketDate);
+  window.addEventListener('pageshow',configureTicketDate);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden) configureTicketDate();});
 
   function selectedText(select) {
 
@@ -4398,7 +4299,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
 
 
-        formError(kind,'La fecha del ticket debe ser de hoy o de uno de los 3 días anteriores.');
+        formError(kind,'El portal admite tickets de hoy y de los tres días anteriores del mismo mes. Si tu fecha queda fuera del plazo, consulta a Facturación.');
 
 
 

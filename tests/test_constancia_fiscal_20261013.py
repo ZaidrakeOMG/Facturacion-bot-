@@ -520,15 +520,20 @@ def test_factura_solo_rfc_pdf_sin_nombre_acepta_alta_no(tmp_path):
         validar_entrada(cuerpo(tipo='ALTA', pdf=doc))
 
 
-def test_portal_rechaza_fecha_de_tres_dias_sin_hora_de_compra():
-    from datetime import timedelta
+def test_portal_conserva_el_ticket_de_hace_tres_dias_y_rechaza_el_cuarto(monkeypatch):
+    class FechaPrueba(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 22)
+
+    monkeypatch.setattr('arybot.parser.date', FechaPrueba)
     formulario = cuerpo()
-    for dias in (4,3):
-        formulario['fecha_ticket'] = (date.today() - timedelta(days=dias)).isoformat()
-        with pytest.raises(EntradaPortalError, match='72 horas'):
-            validar_entrada(formulario)
-    formulario['fecha_ticket'] = date.today().isoformat()
-    assert validar_entrada(formulario)[0] == 'FACTURA'
+    formulario['fecha_ticket'] = '2026-12-19'
+    kind, solicitud, datos = validar_entrada(formulario)
+    assert kind == 'FACTURA' and solicitud.fecha_ticket == datos['fecha_ticket'] == '2026-12-19'
+    formulario['fecha_ticket'] = '2026-12-18'
+    with pytest.raises(EntradaPortalError, match='72 horas'):
+        validar_entrada(formulario)
 
 
 def test_receptor_rfc_enmascarado_valida_y_otro_rfc_bloquea():

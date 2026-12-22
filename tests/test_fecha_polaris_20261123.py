@@ -40,22 +40,27 @@ def test_fecha_ticket_25_noviembre():
     assert PolarisBot._calendar_day_cell(2026,11,25)==(3,4)
 
 
-def test_plazo_fiscal_72h_sin_hora_no_acepta_fecha_de_tres_dias():
-    """Nov 27: Nov 25-27 seguros; Nov 24 puede haber vencido por la hora."""
+def test_plazo_por_fecha_incluye_el_tercer_dia_completo():
     import pytest
     from arybot.parser import fecha_facturable_portal
-    hoy=date(2026,11,27)
-    for d in ("2026-11-27", "2026-11-26", "2026-11-25"):
+    hoy=date(2026,12,22)
+    for d in ("2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22"):
         assert fecha_facturable_portal(d,hoy=hoy)==d
-    for d in ("2026-11-24", "2026-11-23", "2026-10-31"):
+    assert fecha_facturable_portal("19/12/2026", hoy=hoy) == "2026-12-19"
+    for d in ("2026-12-18", "2026-12-23", "2026-12-32", ""):
         with pytest.raises(ValueError):
             fecha_facturable_portal(d,hoy=hoy)
+    with pytest.raises(ValueError, match="72 horas"):
+        fecha_facturable_portal("2026-12-19", hoy=date(2026,12,23))
 
 
-def test_plazo_mismo_mes_y_tres_fechas_contando_hoy():
+def test_plazo_se_corta_al_cambiar_de_mes_o_anio():
     import pytest
     from arybot.parser import fecha_facturable_portal
     hoy=date(2026,11,2)
     assert fecha_facturable_portal("2026-11-01",hoy=hoy)=="2026-11-01"
     with pytest.raises(ValueError,match='mes actual'):
         fecha_facturable_portal("2026-10-31",hoy=hoy)
+    assert fecha_facturable_portal("2027-01-01", hoy=date(2027,1,1))=="2027-01-01"
+    with pytest.raises(ValueError,match='mes actual'):
+        fecha_facturable_portal("2026-12-31", hoy=date(2027,1,1))
