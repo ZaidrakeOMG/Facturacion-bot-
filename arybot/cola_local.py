@@ -130,18 +130,38 @@ class ColaLocal:
         with self.connect() as c:
             meta=dict(c.execute('SELECT clave,valor FROM ajustes'))
             counts={r['estado']:r['n'] for r in c.execute('SELECT estado,COUNT(*) AS n FROM trabajos GROUP BY estado')}
-            active=c.execute("SELECT id FROM trabajos WHERE estado='EJECUTANDO' ORDER BY creado LIMIT 1").fetchone()
+            active=c.execute("SELECT id,archivado FROM trabajos WHERE estado='EJECUTANDO' ORDER BY creado LIMIT 1").fetchone()
         return {'pausada':meta.get('pausada','1')=='1','motivo':meta.get('motivo_pausa','Cola detenida al iniciar'),
-                'bloqueo':meta.get('bloqueo',''),'activa':active[0] if active else '', 'conteos':counts}
+                'bloqueo':meta.get('bloqueo',''),'activa':active[0] if active else '',
+                'activa_archivada':bool(active and active['archivado']), 'conteos':counts}
 
     def recover(self):
         """Nunca reintenta una operación que pudo haber guardado/timbrado antes del cierre."""
         now=time.time()
         with self.connect(True) as c:
-            rows=c.execute("SELECT id FROM trabajos WHERE estado IN ('EJECUTANDO','ACEPTAR_ALTA','PREPARADA_ALTA','PREPARADA_FACTURA','PRUEBA_PENDIENTE')").fetchall()
+            rows=c.execute("SELECT * FROM trabajos WHERE estado IN ('EJECUTANDO','ACEPTAR_ALTA','PREPARADA_ALTA','PREPARADA_FACTURA','PRUEBA_PENDIENTE')").fetchall()
             for r in rows:
-                c.execute("UPDATE trabajos SET estado='REVISION_REQUERIDA',motivo=?,actualizado=? WHERE id=?",
-                          ('La aplicación se cerró con una operación o captura pendiente. Verifique Polaris; no se reintenta.',now,r['id']))
+                if r['archivado']:
+                    # Al borrar la fila durante la ejecución NO se retiró su
+                    # reserva hasta terminar. Si el bot se cerró antes, el
+                    # resultado es incierto: mantenerla oculta y exigir una
+                    # comprobación real de la pantalla antes de reanudar.
+                    result=json.loads(r['resultado'] or '{}')
+                    archivo=result.setdefault('archivo_operador',{})
+                    archivo.update(estado_final='REVISION_CERRADA',resultado_no_verificado=True)
+                    riesgo=int(bool(r['riesgo_cfdi']) or (r['tipo']=='FACTURA' and not r['seguro']))
+                    motivo=('La aplicación se cerró con una solicitud retirada aún en ejecución. '
+                            + ('Posible CFDI timbrado o correo pendiente. ' if riesgo else 'Resultado incierto. ')
+                            + 'Comprueba Polaris. No se reintenta.')
+                    c.execute("UPDATE trabajos SET estado='REVISION_CERRADA',motivo=?,resultado=?,riesgo_cfdi=?,actualizado=?,terminado=? WHERE id=?",
+                              (motivo,
+                               json.dumps(result,ensure_ascii=False),riesgo,now,now,r['id']))
+                    self._set(c,'pendiente_comprobar_polaris','1')
+                    block=c.execute("SELECT valor FROM ajustes WHERE clave='bloqueo'").fetchone()
+                    if block and block[0]==r['id']: self._set(c,'bloqueo','')
+                else:
+                    c.execute("UPDATE trabajos SET estado='REVISION_REQUERIDA',motivo=?,actualizado=? WHERE id=?",
+                              ('La aplicación se cerró con una operación o captura pendiente. Verifique Polaris; no se reintenta.',now,r['id']))
             c.execute("UPDATE avisos SET estado='ENVIO_INCIERTO',detalle=?,actualizado=? WHERE estado='ENVIANDO'",
                       ('El programa se cerró durante un envío. Revisar Enviados antes de reenviar.',now))
             # Una revisión individual puede continuar en paralelo con otros casos,
@@ -250,9 +270,33 @@ class ColaLocal:
     def finish(self,ident,state,*,result=None,reason='',hold=False):
         now=time.time()
         with self.connect(True) as c:
-            c.execute('UPDATE trabajos SET estado=?,resultado=?,motivo=?,actualizado=?,terminado=? WHERE id=?',
-                      (state,json.dumps(result or {},ensure_ascii=False),reason,now,now,ident))
-            if hold:
+            row=c.execute('SELECT * FROM trabajos WHERE id=?',(ident,)).fetchone()
+            result=dict(result or {})
+            riesgo=int(row['riesgo_cfdi']) if row else 0
+            archived_hold=bool(row and row['archivado'] and hold)
+            if row and row['archivado']:
+                previous=json.loads(row['resultado'] or '{}')
+                archivo=previous.get('archivo_operador',{})
+                archivo.update(estado_final=state,fecha_final=now,
+                               resultado_no_verificado=bool(hold or state=='REVISION_REQUERIDA'))
+                result['archivo_operador']=archivo
+                if archived_hold:
+                    # La fila ya no está disponible para «Resolver bloqueo».
+                    # Mantener la protección de Polaris sin un bloqueo oculto
+                    # imposible de liberar: solo reanudar tras comprobar pantalla.
+                    if row['tipo']=='FACTURA' and not row['seguro']: riesgo=1
+                    state='REVISION_CERRADA'
+                    reason=(reason+' | Solicitud retirada mientras se ejecutaba. '
+                            'Comprueba Polaris antes de reanudar; no se reintentará automáticamente.')
+            c.execute('UPDATE trabajos SET estado=?,resultado=?,motivo=?,riesgo_cfdi=?,actualizado=?,terminado=? WHERE id=?',
+                      (state,json.dumps(result,ensure_ascii=False),reason,riesgo,now,now,ident))
+            if archived_hold:
+                old=c.execute("SELECT valor FROM ajustes WHERE clave='bloqueo'").fetchone()
+                if old and old[0]==ident: self._set(c,'bloqueo','')
+                self._set(c,'pausada','1')
+                self._set(c,'pendiente_comprobar_polaris','1')
+                self._set(c,'motivo_pausa','La solicitud retirada terminó sin confirmar la pantalla. Comprueba Polaris antes de continuar.')
+            elif hold:
                 # hold=True sólo se usa si hay una ventana todavía comprometida:
                 # preparación interactiva o CFDI/envío posiblemente en proceso.
                 # No dejar que el siguiente cliente herede esa pantalla.
@@ -351,13 +395,14 @@ class ColaLocal:
                 self._set(c,'pausada','0')
                 self._set(c,'motivo_pausa','')
 
-    def archivar_solicitudes(self, ident=None, *, confirmado=False, marca_inicio=None):
+    def archivar_solicitudes(self, ident=None, *, confirmado=False, marca_inicio=None, consumidor_activo=False):
         """Quita solicitudes de la vista de forma transaccional y SIN borrar historia.
 
         ident=None archiva todo lo visible; de otro modo solo el ID seleccionado.
-        Las EN_COLA se cancelan antes de ocultarlas. Una EJECUTANDO solo se
-        trata como atascada cuando el coordinador verifica que NO hay consumidor
-        ejecutando (bajo su lock). En ese caso no se afirma que no haya CFDI.
+        Las EN_COLA se cancelan antes de ocultarlas. Si el consumidor está
+        ejecutando, la solicitud seleccionada se archiva SIN cambiar EJECUTANDO,
+        su bloqueo o su resultado. Solo el trabajador puede terminarla. Las
+        EJECUTANDO huérfanas se tratan como antes, con resultado incierto.
         """
         if confirmado is not True:
             raise ColaError('Confirma primero que verificaste Polaris y que puedes retirar la solicitud.')
@@ -366,7 +411,7 @@ class ColaLocal:
                     "SELECT 1 FROM ajustes WHERE clave=? AND valor='1'",
                     (marca_inicio,)).fetchone():
                 return {'archivadas':0,'canceladas':0,'atascadas':0,
-                        'riesgos_protegidos':0,'requiere_reanudar':False,
+                        'riesgos_protegidos':0,'requiere_reanudar':False,'en_ejecucion':0,
                         'primera_vez':False}
             if ident is None:
                 rows=c.execute("SELECT * FROM trabajos WHERE archivado=0 ORDER BY creado,id").fetchall()
@@ -376,11 +421,24 @@ class ColaLocal:
                     raise ColaError('La solicitud ya no aparece en la lista o no existe.')
             block=c.execute("SELECT valor FROM ajustes WHERE clave='bloqueo'").fetchone()
             block=block[0] if block else ''
-            count=0; stale=0; canceladas=0; riesgos=0; erased_block=False; cualquier_riesgo=False
+            count=0; stale=0; canceladas=0; riesgos=0; en_ejecucion=0; erased_block=False; cualquier_riesgo=False
             now=time.time()
             for row in rows:
                 previous=row['estado']
                 reason=row['motivo'] or ''
+                if consumidor_activo and previous=='EJECUTANDO':
+                    # Ocultar de inmediato, conservando absolutamente la
+                    # ejecución y la exclusión de nuevas solicitudes iguales.
+                    result=json.loads(row['resultado'] or '{}')
+                    result['archivo_operador']={'estado_anterior':previous,
+                        'motivo_anterior':reason,'fecha':now,'ocultada_en_ejecucion':True,
+                        'resultado_no_verificado':True}
+                    c.execute("UPDATE trabajos SET archivado=1,resultado=?,actualizado=? WHERE id=? AND archivado=0",
+                              (json.dumps(result,ensure_ascii=False),now,row['id']))
+                    c.execute("UPDATE avisos SET estado='SUPERADA',detalle=?,actualizado=? WHERE trabajo=? AND estado='PENDIENTE'",
+                              ('Solicitud retirada de la pantalla por el operador.',now,row['id']))
+                    en_ejecucion+=1;count+=1
+                    continue
                 norm=unicodedata.normalize('NFKD',reason).casefold()
                 norm=''.join(x for x in norm if not unicodedata.combining(x))
                 uncertain=bool(row['tipo']=='FACTURA' and not row['seguro'] and (
@@ -451,7 +509,7 @@ class ColaLocal:
                 # misma transacción que marca la nueva etapa.
                 self._set(c,marca_inicio,'1')
             return {'archivadas':count,'canceladas':canceladas,
-                    'atascadas':stale,'riesgos_protegidos':riesgos,
+                    'atascadas':stale,'riesgos_protegidos':riesgos,'en_ejecucion':en_ejecucion,
                     'requiere_reanudar':requiere_reanudar,
                     'primera_vez':bool(marca_inicio)}
 
@@ -570,6 +628,10 @@ class ColaLocal:
     def notice(self,job,event,subject,body,*,send):
         now=time.time();ident=uuid.uuid4().hex
         with self.connect(True) as c:
+            # La retirada puede coincidir con finish() o con un productor de
+            # avisos que aún tenía una copia anterior de la solicitud.
+            r=c.execute('SELECT archivado FROM trabajos WHERE id=?',(job['id'],)).fetchone()
+            if r and r['archivado']:return
             # Un estado terminal hace obsoletos los avisos de avance aún sin enviar.
             if event in {'completada','revision','cancelada'}:
                 c.execute("UPDATE avisos SET estado='SUPERADA',actualizado=? WHERE trabajo=? AND evento IN ('recibida','procesando') AND estado='PENDIENTE'",(now,job['id']))
@@ -591,7 +653,7 @@ class ColaLocal:
         with self.connect(True) as c:
             # Conserva el orden por solicitud si hay más de un consumidor por accidente.
             if c.execute("SELECT 1 FROM avisos WHERE estado='ENVIANDO' LIMIT 1").fetchone():return None
-            r=c.execute("SELECT * FROM avisos WHERE estado='PENDIENTE' AND not_before<=? ORDER BY creado,id LIMIT 1",(time.time(),)).fetchone()
+            r=c.execute("SELECT a.* FROM avisos a JOIN trabajos t ON t.id=a.trabajo WHERE t.archivado=0 AND a.estado='PENDIENTE' AND a.not_before<=? ORDER BY a.creado,a.id LIMIT 1",(time.time(),)).fetchone()
             if not r:return None
             c.execute("UPDATE avisos SET estado='ENVIANDO',actualizado=? WHERE id=?",(time.time(),r['id']))
             return dict(r)

@@ -43,8 +43,8 @@ class ColaTab(ttk.Frame):
         ttk.Label(recovery,text='Solo para folios anteriores que verificaste en Polaris.',
                   foreground='#765368').pack(side='left',padx=(10,0))
         ttk.Label(jobs,text='Borrar retira la solicitud de esta lista y cancela las que aún no comenzaron. '
-                    'Conserva el registro y el motivo en SQLite para auditoría y estadísticas. '
-                    'No cancela una factura ni borra un CFDI de Polaris.',
+                    'Puedes borrar una solicitud incluso mientras se procesa; se oculta de inmediato, '
+                    'pero Polaris puede terminar la operación actual. El historial se conserva; no cancela CFDI ni altas ya guardadas.',
                   wraplength=850).pack(anchor='w')
         mail_enabled=app.cfg.get('app',{}).get('gmail_habilitado',True)
         self.enabled=tk.BooleanVar(value=self.options['avisar_cliente'] and mail_enabled)
@@ -211,22 +211,32 @@ class ColaTab(ttk.Frame):
         # Una EJECUTANDO huérfana en SQLite no debe impedir la limpieza tras
         # comprobar la pantalla de Polaris y confirmar con el operador.
         if self.cola._consumer.locked():
-            self.status.set('Polaris está capturando. No se puede borrar mientras '
-                            'una factura se está procesando. Espera a que termine.')
+            self.status.set('Borrar todas requiere que Polaris termine. Puedes usar Borrar seleccionada ahora mismo.')
             return False
         return True
 
     def archive_one(self):
-        if not self._puede_archivar():return
         job=self.selected()
         if not job:return
         codigo=tracking(job['id'])
+        # No mostrar un modal (ni pedir una interacción adicional) mientras
+        # Polaris usa el teclado/ratón. El clic explícito retira solo esa fila.
+        if self.cola._consumer.locked():
+            try:
+                resultado=self.cola.archivar_solicitudes(job['id'],confirmado=True)
+            except Exception as exc:
+                self.status.set(str(exc));return
+            self.refresh()
+            if resultado['en_ejecucion']:
+                self.status.set(codigo+' retirada de la lista. Polaris sigue atendiendo la operación actual hasta finalizar.')
+            return
         uncertain=job['estado'] in ('EJECUTANDO','PREPARADA_FACTURA',
                                     'PREPARADA_ALTA','ACEPTAR_ALTA') or (
                     self.cola.store.status().get('bloqueo')==job['id'])
         message=(
             '¿Quitar '+codigo+' de la lista?\n\n'
             'Si todavía no se ha iniciado, se CANCELARÁ y no será procesada. '
+            'Si está en proceso, se ocultará; Polaris puede terminar la operación actual. '
             'Si ya terminó, solo se archivará.\n\n'
             'IMPORTANTE: la operación y sus datos quedan en SQLite. '
             'Esto NO cancela facturas ni borra CFDI en Polaris.\n\n'
@@ -245,7 +255,9 @@ class ColaTab(ttk.Frame):
             messagebox.showwarning('Borrar solicitud',str(exc),parent=self)
             self.refresh();return
         self.refresh()
-        if resultado['requiere_reanudar']:
+        if resultado['en_ejecucion']:
+            self.status.set(codigo+' retirada de la lista. Polaris sigue atendiendo la operación actual hasta finalizar.')
+        elif resultado['requiere_reanudar'] and not self.cola._consumer.locked():
             messagebox.showinfo('Solicitud borrada de la lista',
                 'Se archivó la solicitud.\n\nEl registro de un posible CFDI '
                 'incierto quedó protegido. Verifica que Polaris está libre '
@@ -429,9 +441,11 @@ class ColaTab(ttk.Frame):
         pendientes=c.get('EN_COLA',0)
         modo_seguro=bool(self.app.cfg.get('app',{}).get('modo_prueba',True))
         emision_pendiente=any(r['estado']=='EN_COLA' and not r['seguro'] for r in rows)
-        if state['pausada']:
+        if state.get('activa_archivada'):
+            estado='Solicitud actual retirada de la lista. Polaris sigue procesándola; no se fuerza el cierre.'
+        elif state['pausada']:
             if self.cola.store.meta('pendiente_comprobar_polaris')=='1':
-                estado='Nueva etapa: comprobando automáticamente que Polaris esté libre para facturar los tickets nuevos.'
+                estado='ATENCIÓN EN PAUSA: comprobando que Polaris esté libre. Si quedó una captura abierta, resuélvela y pulsa Reanudar.'
             else:
                 causa=state['motivo'] or 'Revisa Polaris antes de reanudar.'
                 estado='ATENCIÓN DETENIDA: '+causa

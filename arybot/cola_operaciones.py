@@ -97,6 +97,7 @@ class ColaOperaciones:
         return True
 
     def _notice(self,job,event,reason=''):
+        if job and job.get('archivado'):return
         try:self.avisos.publicar(job,event,reason)
         except Exception:self.log('No pudo guardarse el aviso al cliente. Revise la cola de avisos; no repita Polaris.')
 
@@ -447,6 +448,12 @@ class ColaOperaciones:
                         registrar(self.base,'POLARIS: cierre','ERROR',str(close_exc),error=type(close_exc).__name__)
                         self.log('No se pudo cerrar Polaris al terminar la solicitud: '+str(close_exc))
             finally:
+                if job and job['tipo']=='ALTA' and self.alta is not None:
+                    try:
+                        actual=self.store.get(job['id'])
+                        if actual and actual.get('archivado') and not cerrar_sesion:
+                            self.alta.liberar()
+                    except Exception:self.log('Revisa la preparación de alta retirada antes de reanudar.')
                 trabajo_actual.reset(ctx)
                 self._consumer.release()
                 # Despierta inmediatamente el consumidor: una revisión individual
@@ -494,40 +501,36 @@ class ColaOperaciones:
         return result
 
     def archivar_solicitudes(self, ident=None, *, confirmado=False):
-        """Retira de la lista sin borrar comprobantes, avisos ni fuente de datos.
+        """Siempre permite retirar una fila seleccionada, incluso en ejecución.
 
-        El mismo candado que protege la captura de Polaris impide archivar una
-        operación REAL mientras la está ejecutando el bot. Una EJECUTANDO
-        huérfana (ej. caída de la VM) se permite tras confirmación, dejando
-        constancia de resultado incierto y bloqueando nuevas emisiones del
-        mismo ticket.
+        No se suelta el candado de un consumidor ajeno ni se termina Polaris.
+        SQLite conserva EJECUTANDO hasta que el trabajador confirme su resultado;
+        una fila pendiente se cancela en la misma transacción que la oculta.
         """
         if confirmado is not True:
-            raise ColaError('Confirma que revisaste Polaris antes de borrar solicitudes.')
-        if not self._consumer.acquire(blocking=False):
-            raise ColaError('Polaris está capturando una factura. Espera o cierra el bot '
-                            'de manera controlada antes de borrar una solicitud atorada.')
+            raise ColaError('Confirma que deseas borrar la solicitud de la lista.')
+        adquirido=self._consumer.acquire(blocking=False)
+        if not adquirido and ident is None:
+            # Borrado masivo conserva su confirmación y revisión anterior.
+            raise ColaError('Polaris está trabajando. Puedes borrar una solicitud seleccionada, una por una.')
         try:
-            resultado=self.store.archivar_solicitudes(ident,confirmado=True)
+            resultado=self.store.archivar_solicitudes(ident,confirmado=True,consumidor_activo=not adquirido)
             if resultado['requiere_reanudar']:
-                # Una solicitud nueva del portal no debe reanudar por accidente
-                # después de retirar un bloqueo fiscal. Requiere clic explícito.
                 self._manual_pause=True
-            if self.alta is not None and (
+            if adquirido and self.alta is not None and (
                     resultado['atascadas'] or resultado['requiere_reanudar']):
                 try:self.alta.liberar()
                 except Exception:self.log('Una alta retirada podría conservar su ventana: revisa Polaris.')
-            self.log(
-                'Historial oculto de la lista: '+str(resultado['archivadas'])+
-                ' solicitud(es); '+str(resultado['canceladas'])+
-                ' pendiente(s) cancelada(s). Los registros siguen en SQLite.'
-            )
+            self.log('Historial oculto de la lista: '+str(resultado['archivadas'])+
+                     ' solicitud(es); '+str(resultado['canceladas'])+' pendiente(s) cancelada(s).')
+            if resultado['en_ejecucion']:
+                self.log('Solicitud en ejecución retirada de la lista. Polaris conserva la operación hasta un resultado seguro; no se repite ni se fuerza el cierre.')
             try:self.on_event('cola','')
             except Exception:self.log('Se guardó la limpieza, pero no se actualizó la vista automáticamente.')
             self._wake.set()
             return resultado
         finally:
-            self._consumer.release()
+            if adquirido:self._consumer.release()
 
     def retomar_folio_sin_cfdi(self, estacion, ticket, *, confirmado=False):
         """Recupera solicitud web original después de comprobar NO timbrado.
