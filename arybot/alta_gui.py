@@ -167,7 +167,8 @@ class AltaClientesTab(ttk.Frame):
         can_accept=(on and not self.busy and self.holding and self.service.pendiente is not None
                     and self.reviewed.get() and not self.app.mode_var.get())
         self.btn_accept.configure(state='normal' if can_accept else 'disabled')
-        self.btn_release.configure(state='normal' if self.holding and not self.busy else 'disabled')
+        revisable=self.holding or self._last_state=='REVISION_REQUERIDA'
+        self.btn_release.configure(state='normal' if revisable and not self.busy else 'disabled')
         for entry in self.entries: entry.configure(state='disabled' if self.busy or self.holding else 'normal')
         self.context.configure(state='disabled' if self.busy or self.holding else 'readonly')
         self.regimen_combo.configure(state='disabled' if self.busy or self.holding else 'readonly')
@@ -223,16 +224,22 @@ class AltaClientesTab(ttk.Frame):
             'Este botón no guarda, no cancela ni cierra ventanas. ¿Ya lo revisaste?',parent=self,default='no'):return
         try:self.app.cola.liberar_revision(self.job_id,confirmado=True)
         except Exception as exc:self.status.set(str(exc));return
-        self.holding=False;self.busy=False;self.reviewed.set(False);self._sync_buttons()
+        self.holding=False;self.busy=False;self._last_state=None;self.reviewed.set(False);self._sync_buttons()
         self.status.set('Revisión liberada. Inicia/continúa la cola cuando Polaris esté listo.')
+
+    def _estado_solicitud(self,state):
+        self.busy=state in {'EN_COLA','EJECUTANDO','ACEPTAR_ALTA'}
+        # Una incidencia queda en el historial. Sólo una preparación que aún
+        # admite Aceptar reserva los campos. La cola controla el acceso a Polaris.
+        self.holding=state=='PREPARADA_ALTA'
 
     def _drain(self):
         if self.job_id:
             try:
                 job=self.app.cola.store.get(self.job_id)
                 if job:
-                    state=job['estado'];self.busy=state in {'EN_COLA','EJECUTANDO','ACEPTAR_ALTA'}
-                    self.holding=state in {'PREPARADA_ALTA','REVISION_REQUERIDA'}
+                    state=job['estado']
+                    self._estado_solicitud(state)
                     if state!=self._last_state:
                         self._last_state=state;self.status.set(state+': '+job['motivo'])
                         data=job['resultado']
@@ -255,8 +262,7 @@ class AltaClientesTab(ttk.Frame):
         opciones=[v for v in self.regimen_combo['values'] if str(v).startswith(codigo+' — ')] if codigo else []
         self.regimen.set(opciones[0] if opciones else '')
         self.reviewed.set(False);self.nombre.set('');self.cp.set('');self.numero.set('')
-        self.busy=job['estado'] in {'EN_COLA','EJECUTANDO','ACEPTAR_ALTA'}
-        self.holding=job['estado'] in {'PREPARADA_ALTA','REVISION_REQUERIDA'}
+        self._estado_solicitud(job['estado'])
         self._sync_buttons()
 
     def _on_destroy(self,event):

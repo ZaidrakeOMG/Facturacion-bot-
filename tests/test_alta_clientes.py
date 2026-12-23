@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from arybot.cliente_model import AltaCliente,AltaClienteError
 from arybot.alta_clientes import AltaClientes,DiarioAltas,PantallaAlta
@@ -202,6 +203,13 @@ class ServiceTests(unittest.TestCase):
         self.prepare();self.activate();self.ui.fields['nombre']='OTRO CLIENTE'
         with self.assertRaises(AltaClienteError):self.accept()
         self.assertNotIn('accept',self.ui.calls)
+    def test_actualizacion_del_formato_del_nombre_no_impide_el_alta(self):
+        manual=sol(idcif='',razon_social='Empresa Demo',codigo_postal='01234')
+        self.activate()
+        self.svc.preparar(manual)
+        self.ui.fields['nombre']='EMPRESA DEMO'
+        self.svc.aceptar(manual,autorizado=True,registro_automatico=True)
+        self.assertEqual(self.ui.calls.count('accept'),1)
     def test_modified_phone_blocks(self):
         self.prepare();self.activate();self.ui.fields['telefono']='1234567890'
         with self.assertRaises(AltaClienteError):self.accept()
@@ -261,6 +269,56 @@ class ServiceTests(unittest.TestCase):
         bad=AltaCliente('ARY VI','invalid','12345678901','8711234567','a@example.com')
         with self.assertRaises(AltaClienteError):self.svc.preparar(bad)
         self.assertEqual(self.ui.calls,[])
+
+
+class BotonAltaTests(unittest.TestCase):
+    def setUp(self):
+        from arybot.polaris import PolarisBot, Rect
+        bot=Mock()
+        bot._norm=PolarisBot._norm
+        bot._class_name.return_value='TBitBtn'
+        bot._rect.return_value=Rect(780,655,852,680)
+        bot._is_descendant_or_same.side_effect=lambda padre,h:padre==h
+        self.win=Mock()
+        self.win.GetWindowText.return_value=''
+        self.win.WindowFromPoint.return_value=10
+        self.win.EnumChildWindows.side_effect=lambda root,cb,arg:[cb(h,arg) for h in (10,11)]
+        self.texto=Mock()
+        self.texto.leer.side_effect={10:'&Aceptar',11:'Cancelar'}.get
+        self.teclas=Mock()
+        self.ui=PantallaAlta(bot,texto=self.texto)
+        self.ui._guard=Mock()
+        for name,value in [('win32gui',self.win),('pyautogui',self.teclas)]:
+            ctx=patch('arybot.polaris.'+name,value,create=True)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        ctx=patch('arybot.alta_clientes.time.sleep')
+        ctx.start()
+        self.addCleanup(ctx.stop)
+
+    def test_aceptar_vcl_solo_expone_texto_con_wm_gettext(self):
+        self.ui.validar_aceptar(1,2)
+        self.teclas.click.assert_not_called()
+        self.ui.aceptar(1,2)
+        self.teclas.click.assert_called_once_with(816,667)
+
+    def test_aceptar_se_habilita_tarde_y_se_pulsa_solo_una_vez(self):
+        self.win.GetWindowText.side_effect={10:'Aceptar',11:'Cancelar'}.get
+        self.win.IsWindowEnabled.side_effect=[False,False,True,True,True]
+        self.ui.validar_aceptar(1,2)
+        self.ui.aceptar(1,2)
+        self.teclas.click.assert_called_once_with(816,667)
+
+    def test_ambiguo_tapado_o_deshabilitado_no_hace_clic(self):
+        self.texto.leer.side_effect=lambda h:'Aceptar'
+        with self.assertRaises(AltaClienteError):self.ui.aceptar(1,2)
+        self.texto.leer.side_effect={10:'Aceptar',11:'Cancelar'}.get
+        self.win.WindowFromPoint.return_value=99
+        with self.assertRaises(AltaClienteError):self.ui.aceptar(1,2)
+        self.win.WindowFromPoint.return_value=10
+        self.win.IsWindowEnabled.return_value=False
+        with self.assertRaises(AltaClienteError):self.ui.validar_aceptar(1,2)
+        self.teclas.click.assert_not_called()
 
 
 class StaticTests(unittest.TestCase):

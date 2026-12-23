@@ -121,7 +121,7 @@ class AltaClientes:
             current=self.ui.snapshot(main,form)
             if current.get('rfc','').strip().upper()==sol.rfc:
                 raise AltaClienteError('El RFC ya está visible como cliente registrado. No se presiona Nuevo ni se edita.')
-            self._paso('ALTA EFECTIVO 3/7: ventana identificada; pulsando Nuevo y verificando campos vacíos.')
+            self._paso('ALTA EFECTIVO 3/7: pulsando Nuevo y verificando campos vacíos.')
             self.ui.nuevo(main,form)
             blank=self.ui.snapshot(main,form)
             if (any(blank.get(k,'').strip() for k in ('rfc','idcif','nombre'))
@@ -133,29 +133,32 @@ class AltaClientes:
             from .auditoria import trabajo_actual
             if trabajo_actual.get():
                 self._borrador_cola=(trabajo_actual.get(),sol,main,form,self.bot._pid(main))
+            self._paso('ALTA EFECTIVO 4/7: capturando RFC.')
+            self.ui.escribir(main,form,'rfc',sol.rfc)
             if sol.codigo_postal:
-                self._paso('ALTA EFECTIVO 4/7: capturando RFC, nombre y código postal declarados.')
-                self.ui.escribir(main,form,'rfc',sol.rfc)
+                self._paso('ALTA EFECTIVO 4/7: capturando nombre o razón social.')
                 self.ui.escribir(main,form,'nombre',sol.razon_social)
+                self._paso('ALTA EFECTIVO 4/7: capturando código postal.')
                 self.ui.escribir(main,form,'cp',sol.codigo_postal)
-                self._paso('ALTA EFECTIVO 5/7: saliendo del código postal para que Polaris valide el domicilio, sin consultar idCIF.')
+                self._paso('ALTA EFECTIVO 5/7: validando domicilio al salir del código postal.')
                 self.ui.validar_codigo_postal_manual(main,form,sol.codigo_postal)
-                self._paso('ALTA EFECTIVO 5/7: seleccionando el régimen fiscal después de validar el código postal.')
             else:
-                self._paso('ALTA EFECTIVO 4/7: capturando RFC e idCIF.')
-                self.ui.escribir(main,form,'rfc',sol.rfc)
+                self._paso('ALTA EFECTIVO 4/7: capturando idCIF de la constancia.')
                 self.ui.escribir(main,form,'idcif',sol.idcif)
+                self._paso('ALTA EFECTIVO 5/7: consultando idCIF con la lupa.')
                 self.ui.consultar_idcif(main,form)
                 self._paso('ALTA EFECTIVO 5/7: esperando nombre y C. P. de la lupa (C. P. debajo del RFC).')
                 self.ui.esperar_fiscales(main,form,sol)
-            self._paso('ALTA EFECTIVO 5/7 [REG-VCL-4]: comprobando el selector fiscal de Polaris.')
+            self._paso('ALTA EFECTIVO 5/7: seleccionando y verificando el régimen fiscal.')
             self.ui.seleccionar_regimen(main,form,sol.regimen_fiscal)
-            self._paso('ALTA EFECTIVO 6/7: capturando Teléfono 1 y Correo Electrónico.')
             # Si se omite el teléfono, no se inventa ni se pega un sustituto.
             # _validar_captura exige que el campo de Polaris también esté vacío.
             if sol.telefono:
+                self._paso('ALTA EFECTIVO 6/7: capturando teléfono.')
                 self.ui.escribir(main,form,'telefono',sol.telefono)
+            self._paso('ALTA EFECTIVO 6/7: capturando correo electrónico.')
             self.ui.escribir(main,form,'correo',sol.correo)
+            self._paso('ALTA EFECTIVO 7/7: comparando los datos de Polaris con la solicitud.')
             vals=self.ui.snapshot(main,form)
             self.ui.verificar_regimen(main,form,sol.regimen_fiscal)
             self._validar_captura(sol,vals)
@@ -218,14 +221,19 @@ class AltaClientes:
                 raise AltaClienteError('La preparación superó 15 minutos. Revisa/cancela manualmente y prepara otra vez.')
             self.diario.revisar(sol)
             self.ui.verificar_contexto(p.principal,p.formulario,sol.estacion,p.pid)
+            # Esperar al botón antes de la última lectura. Los cambios que se
+            # produzcan durante la espera también deben pasar la validación.
+            self.ui.validar_aceptar(p.principal,p.formulario)
             vals=self.ui.snapshot(p.principal,p.formulario)
             self.ui.verificar_regimen(p.principal,p.formulario,sol.regimen_fiscal)
             self._validar_captura(sol,vals)
-            if vals!=p.valores:
+            # VCL puede convertir el nombre a mayúsculas al perder el foco.
+            # Todos los demás campos siguen sujetos a la comparación exacta.
+            def captura_comparable(campos):
+                return dict(campos,nombre=normalizar_campo('nombre',campos['nombre']))
+            if captura_comparable(vals)!=captura_comparable(p.valores):
                 raise AltaClienteError('La pantalla cambió después de la preparación. No se presiona Aceptar.')
             self.ui.exigir_nuevo(p.principal,p.formulario)
-            # Comprobar el botón ANTES de registrar intención irreversible.
-            self.ui.validar_aceptar(p.principal,p.formulario)
             if self.bot.cfg.get('app',{}).get('modo_prueba',True):
                 raise AltaClienteError('Se activó MODO SEGURO durante la revisión. No se pulsa Aceptar.')
             # Si falla la escritura LOCAL, no se pulsa Aceptar.
@@ -776,8 +784,13 @@ class PantallaAlta:
             if not self.bot._window_exists_visible(h): return
             cls=self.bot._class_name(h).upper()
             if not any(k in cls for k in ('BUTTON','BITBTN','SPEEDBUTTON')): return
-            caption=(self.wg.GetWindowText(h) or '').replace('&','')
-            if self.bot._norm(caption)!=target: return
+            caption=(self.wg.GetWindowText(h) or '').strip()
+            if not caption:
+                # Algunos TBitBtn de otro proceso sólo devuelven el texto
+                # por WM_GETTEXT. TextoWindows acota la espera por control.
+                try:caption=self._texto.leer(h).strip()
+                except TextoControlError:return
+            if self.bot._norm(caption.replace('&',''))!=target: return
             r=self.bot._rect(h)
             if r.width>12 and r.height>12: found.append(h)
         self.wg.EnumChildWindows(root,cb,None)
@@ -1457,6 +1470,13 @@ class PantallaAlta:
         self._guard(main,form)
 
     def validar_aceptar(self,main,form):
+        # Espera limitada y sin clics. Un diálogo o un cambio de formulario
+        # interrumpen la espera. No se reintenta el guardado.
+        for _ in range(5):
+            self._guard(main,form)
+            h=self._find_button(form,'Aceptar')
+            if h and self.wg.IsWindowEnabled(h):break
+            time.sleep(.2)
         self._button(main,form,'Aceptar',self.ACEPTAR,critical=True)
 
     def cancelar_nuevo(self,main,form):

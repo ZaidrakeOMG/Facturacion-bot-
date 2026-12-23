@@ -7,8 +7,10 @@ from tempfile import TemporaryDirectory
 import threading
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 from arybot.alta_clientes import AltaClientes, PantallaAlta
+from arybot.alta_gui import AltaClientesTab
 from arybot.cliente_model import AltaClienteError, AltaCliente
 from arybot.polaris import PolarisBot, PolarisError
 from arybot.cola_modelo import SolicitudDuplicada
@@ -77,6 +79,54 @@ class ColaAstro(TestCase):
 
     def estado(self,recibo):
         return self.http('/estado',{'seguimiento':recibo['seguimiento']})['estado']
+
+    def test_dos_altas_automaticas_web_manual_y_pdf_un_aceptar_por_cliente(self):
+        # Cola, diario y coordinador reales. Sólo se simulan el lector PDF y la pantalla.
+        ui=Mock()
+        campos={}
+        def nuevo(*args):
+            campos.update(dict.fromkeys(PantallaAlta.CAMPOS,''))
+        def escribir(main,form,nombre,valor):
+            campos[nombre]=valor
+        ui.nuevo.side_effect=nuevo
+        ui.snapshot.side_effect=lambda *args:campos.copy()
+        ui.escribir.side_effect=escribir
+        ui.esperar_fiscales.side_effect=lambda *args:campos.update(nombre='DEMO PDF',cp='01233')
+        ui.verificar_guardado.side_effect=['101','102']
+        self.q.alta=AltaClientes(self.bot,ui=ui)
+        a=self.http('/solicitudes',alta('A'),1,201)
+        pdf=alta('B')
+        for campo in ('rfc','rfc_confirmacion','razon_social','codigo_postal'):
+            pdf.pop(campo)
+        pdf['constancia_pdf']='PRUEBA'
+        identidad=IdentidadFiscal('BBBB010101AAA','DEMO PDF','CALLE','00123456789')
+        with patch('arybot.portal_modelo.leer_constancia_pdf_base64',return_value=identidad):
+            b=self.http('/solicitudes',pdf,2,201)
+        for i,recibo in enumerate((a,b),1):
+            self.assertTrue(self.q.ejecutar_una())
+            self.assertEqual(self.estado(recibo),'ALTA_CONFIRMADA')
+            self.assertEqual(ui.aceptar.call_count,i)
+            self.assertEqual(ui.verificar_guardado.call_count,i)
+        ui.validar_codigo_postal_manual.assert_called_once()
+        ui.consultar_idcif.assert_called_once()
+        ui.rechazar_rfc_duplicado.assert_not_called()
+        self.assertFalse(self.q.ejecutar_una())
+
+    def test_revision_terminada_no_inhabilita_otra_alta_en_la_pestana(self):
+        self.http('/solicitudes',alta('A'),1,201)
+        job=self.q.store.list()[0]
+        self.q.store.finish(job['id'],'REVISION_REQUERIDA',reason='Alta no guardada')
+        tab=AltaClientesTab.__new__(AltaClientesTab)
+        tab.app=SimpleNamespace(cola=self.q)
+        tab._closed=True
+        tab._last_state=None
+        tab.job_id=job['id']
+        tab.status=Mock()
+        tab._sync_buttons=Mock()
+        tab._drain()
+        self.assertFalse(tab.holding)
+        self.assertFalse(tab.busy)
+        self.assertEqual(self.q.store.get(job['id'])['estado'],'REVISION_REQUERIDA')
 
     def test_exito_error_y_exito_con_seguimiento_astro(self):
         def registrar(sol,**kwargs):
@@ -346,6 +396,9 @@ class ColaAstro(TestCase):
         dos,_=self.q.encolar_factura(factura(923),safe=False)
         self.assertTrue(self.q.ejecutar_una())
         self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        fila=next(j for j in self.q.store.list() if j['tipo']=='ALTA')
+        self.assertIn('ALTA EFECTIVO 5/7',fila['motivo'])
+        self.assertIn('régimen fiscal',fila['motivo'])
         ui.aceptar.assert_not_called()
         ui.cancelar_nuevo.assert_called_once()
         self.assertFalse(self.q.store.status()['pausada'])
