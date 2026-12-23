@@ -1,7 +1,7 @@
 """Validación y respuestas del portal. No conecta a Polaris ni captura tarjetas."""
 from __future__ import annotations
 import re
-from .cliente_model import AltaCliente
+from .cliente_model import AltaCliente, CODIGO_RFC_DUPLICADO
 from .regimen_fiscal import opciones_regimen
 from .coincidencia_fiscal import CODIGO_VERIFICACION_FISCAL, MENSAJE_VERIFICACION_FISCAL
 from .constancia_fiscal import leer_constancia_pdf_base64, ConstanciaError
@@ -178,6 +178,7 @@ def estado_publico(job):
     sin_regimen = es_revision_cliente and codigo == CODIGO_SIN_REGIMEN
     no_registrado = es_revision_cliente and codigo == CODIGO_NO_REGISTRADO
     verificacion = es_revision_cliente and codigo == CODIGO_VERIFICACION_FISCAL
+    rfc_duplicado = job['tipo']=='ALTA' and state=='REVISION_REQUERIDA' and codigo==CODIGO_RFC_DUPLICADO
     messages = {
         'EN_COLA': 'Solicitud recibida y registrada en la cola de atención.',
         'EJECUTANDO': 'El bot está atendiendo tu solicitud.',
@@ -195,6 +196,8 @@ def estado_publico(job):
     }
     if job['tipo']=='ALTA':
         messages['REVISION_REQUERIDA']='No se confirmó el alta. Conserva tu referencia y consulta a ARY antes de repetir el registro.'
+        if rfc_duplicado:
+            messages['REVISION_REQUERIDA']='Ya existe un cliente con ese RFC en la estación seleccionada. No se creó otro registro. Si necesitas actualizar tus datos, consulta a ARY.'
         messages['REVISION_CERRADA']='La revisión de tu alta terminó. Consulta el resultado con ARY usando tu referencia.'
     respuesta = {
         'referencia': tracking(job['id']), 'tipo': job['tipo'], 'estado': state,
@@ -203,7 +206,8 @@ def estado_publico(job):
                     MENSAJE_NO_REGISTRADO if no_registrado else
                     MENSAJE_VERIFICACION_FISCAL if verificacion else
                     messages.get(state, 'Consulta el resultado con el área de facturación.')),
-        'codigo_cliente': (CODIGO_SIN_REGIMEN if sin_regimen else
+        'codigo_cliente': (CODIGO_RFC_DUPLICADO if rfc_duplicado else
+                           CODIGO_SIN_REGIMEN if sin_regimen else
                            CODIGO_NO_REGISTRADO if no_registrado else
                            CODIGO_VERIFICACION_FISCAL if verificacion else ''),
     }

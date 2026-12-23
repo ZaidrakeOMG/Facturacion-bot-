@@ -8,8 +8,9 @@ import threading
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from arybot.alta_clientes import AltaClientes
-from arybot.cliente_model import AltaClienteError
+from arybot.alta_clientes import AltaClientes, PantallaAlta
+from arybot.cliente_model import AltaClienteError, AltaCliente
+from arybot.polaris import PolarisBot, PolarisError
 from arybot.cola_modelo import SolicitudDuplicada
 from arybot.cola_operaciones import ColaOperaciones
 from arybot.constancia_fiscal import IdentidadFiscal
@@ -200,6 +201,137 @@ class ColaAstro(TestCase):
         self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
         self.assertEqual(self.estado(b),'ALTA_CONFIRMADA')
         self.alta.registrar.assert_called_once()
+
+    def simular_aviso_rfc(self):
+        # Ventana principal 10, formulario 20, modal 30, icono, texto y Sí/No.
+        textos={20:'Clientes de Efectivo',30:'Clientes de Efectivo',31:'icono',
+                32:'Existe otro cliente con ese RFC, ¿Desea continuar?',33:'&Sí',34:'&No'}
+        clases={30:'#32770',31:'Static',32:'Static',33:'Button',34:'Button'}
+        self.bot._change_station.return_value=10
+        self.bot._class_name.side_effect=lambda h:clases.get(h,'')
+        self.bot._cleanup_chain.return_value=[30,10]
+        self.bot._station_is_active.return_value=True
+        self.bot._window_exists_visible.return_value=True
+        self.bot._is_descendant_or_same.side_effect=lambda padre,h:padre==30 and h in clases
+        win=Mock()
+        win.GetForegroundWindow.return_value=30
+        win.GetWindowText.side_effect=lambda h:textos.get(h,'')
+        win.GetWindowLong.side_effect=lambda h,i:3 if h==31 else 0
+        win.IsWindowEnabled.side_effect=lambda h:h not in (10,20)
+        win.EnumChildWindows.side_effect=lambda h,cb,arg:[cb(k,arg) for k in clases if k!=30]
+        for name,obj in [('win32gui',win),('pyautogui',Mock())]:
+            p=patch('arybot.polaris.'+name,obj,create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        pantalla=PantallaAlta(self.bot,texto=Mock())
+        pantalla._texto.leer.side_effect=textos.get
+        ui=Mock()
+        ui.abrir.return_value=20
+        ui.snapshot.return_value=dict(rfc='',numero='',nombre='',idcif='',correo='')
+        ui.escribir.side_effect=[None,AltaClienteError('No se obtuvo foco al salir de RFC')]
+        ui.rechazar_rfc_duplicado=pantalla.rechazar_rfc_duplicado
+        ui.verificar_contexto.side_effect=AltaClienteError('Hay un aviso')
+        self.q.alta=AltaClientes(self.bot,ui=ui)
+        return win,textos,ui
+
+    def test_duplicado_web_rechaza_solo_no_cierra_y_factura_la_siguiente(self):
+        win,_,ui=self.simular_aviso_rfc()
+        def cerrar_dialogo(*args):
+            self.bot._window_exists_visible.side_effect=lambda h:h!=30
+        win.PostMessage.side_effect=cerrar_dialogo
+        a=self.http('/solicitudes',alta('A'),1,201)
+        dos,_=self.q.encolar_factura(factura(923),safe=False)
+        self.assertTrue(self.q.ejecutar_una())
+        win.PostMessage.assert_called_once_with(34,0xF5,0,0)
+        ui.aceptar.assert_not_called()
+        ui.cancelar_nuevo.assert_not_called()
+        self.bot.cerrar_polaris_tras_solicitud.assert_called_once_with('RFC DUPLICADO',objetivo=(10,100))
+        estado=self.http('/estado',{'seguimiento':a['seguimiento']})
+        self.assertEqual(estado['estado'],'REVISION_REQUERIDA')
+        self.assertIn('Ya existe',estado['mensaje'])
+        self.assertNotIn(alta('A')['rfc'],estado['mensaje'])
+        self.assertEqual(estado['codigo_cliente'],'RFC_YA_REGISTRADO')
+        solicitud=next(j for j in self.q.store.list() if j['tipo']=='ALTA')
+        self.assertIn('RFC ya registrado',solicitud['motivo'])
+        self.assertFalse(self.q.store.status()['pausada'])
+        self.assertNotEqual(self.q.store.meta('pendiente_comprobar_polaris'),'1')
+        self.bot.pantalla_libre_para_nueva_solicitud.return_value=False
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.q.store.get(dos['id'])['estado'],'ENVIO_SOLICITADO')
+        self.assertFalse(self.q.ejecutar_una())
+
+    def test_duplicado_con_idcif_y_modal_que_no_desaparece_cierra_sin_repetir(self):
+        win,_,ui=self.simular_aviso_rfc()
+        sol=AltaCliente.crear('ARY IV','AAAA010101AAA','12345678901','','demo@example.com',
+                               razon_social='DEMO',regimen_fiscal='626')
+        a,_=self.q.encolar_alta(sol,safe=False)
+        with patch('arybot.alta_clientes.time.sleep'):
+            self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(ui.escribir.call_args.args[2],'idcif')
+        win.PostMessage.assert_called_once_with(34,0xF5,0,0)
+        self.bot.cerrar_polaris_tras_solicitud.assert_called_once_with('RFC DUPLICADO',objetivo=(10,100))
+        self.assertEqual(self.q.store.get(a['id'])['estado'],'REVISION_REQUERIDA')
+        ui.aceptar.assert_not_called()
+
+    def test_no_responde_avisos_distintos_o_ajenos(self):
+        win,textos,ui=self.simular_aviso_rfc()
+        detectar=ui.rechazar_rfc_duplicado
+        for h,cambio in [(20,'Otra pantalla'),(30,'Facturación'),(32,'¿Desea continuar?'),
+                         (32,textos[32]+' Se guardarán los cambios.'),(34,'Cancelar'),(33,'No')]:
+            with self.subTest(cambio=cambio),patch.dict(textos,{h:cambio}):
+                self.assertFalse(detectar(10,20,'ARY IV',100))
+        self.bot._pid.side_effect=lambda h:777 if h==30 else 100
+        self.assertFalse(detectar(10,20,'ARY IV',100))
+        self.bot._pid.side_effect=None
+        self.bot._station_is_active.return_value=False
+        self.assertFalse(detectar(10,20,'ARY IV',100))
+        self.bot._station_is_active.return_value=True
+        win.GetForegroundWindow.side_effect=[30,99]
+        self.assertFalse(detectar(10,20,'ARY IV',100))
+        win.PostMessage.assert_not_called()
+
+    def test_cierre_duplicado_rechaza_pid_cambiado_sin_buscar_otra_instancia(self):
+        bot=PolarisBot.__new__(PolarisBot)
+        bot._pid_window=Mock(return_value=777)
+        bot._find_title=Mock()
+        with self.assertRaises(PolarisError):
+            bot.cerrar_polaris_tras_solicitud('RFC DUPLICADO',objetivo=(10,100))
+        bot._find_title.assert_not_called()
+
+    def test_si_no_responde_el_aviso_termina_solo_el_polaris_del_borrador(self):
+        win,_,ui=self.simular_aviso_rfc()
+        win.PostMessage.side_effect=[OSError('No respondió el botón'),None]
+        proceso=Mock()
+        proceso.name.return_value='Polaris.exe'
+        proceso.exe.return_value=''
+        procesos=Mock()
+        procesos.Process.return_value=proceso
+        procesos.pid_exists.return_value=False
+        self.bot._pid_window.return_value=100
+        self.bot.cerrar_polaris_tras_solicitud=PolarisBot.cerrar_polaris_tras_solicitud.__get__(self.bot)
+        a=self.http('/solicitudes',alta('A'),1,201)
+        with patch.dict('sys.modules',psutil=procesos), \
+             patch('arybot.polaris.win32con',Mock(WM_CLOSE=16),create=True), \
+             patch('arybot.polaris.time.monotonic',side_effect=[1,5]), \
+             patch('arybot.polaris.time.sleep'):
+            self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual([c.args for c in win.PostMessage.call_args_list],[(34,0xF5,0,0),(10,16,0,0)])
+        procesos.Process.assert_called_once_with(100)
+        proceso.terminate.assert_called_once()
+        proceso.kill.assert_not_called()
+        ui.aceptar.assert_not_called()
+        self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        self.assertFalse(self.q.store.status()['pausada'])
+
+    def test_otro_aviso_no_se_clasifica_como_rfc_duplicado(self):
+        win,textos,ui=self.simular_aviso_rfc()
+        textos[32]='¿Desea guardar los cambios?'
+        a=self.http('/solicitudes',alta('A'),1,201)
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.http('/estado',{'seguimiento':a['seguimiento']})['codigo_cliente'],'')
+        win.PostMessage.assert_not_called()
+        ui.aceptar.assert_not_called()
+        self.bot.cerrar_polaris_tras_solicitud.assert_not_called()
 
     def test_cancelacion_de_borrador_propio_y_continuacion(self):
         ui=Mock()

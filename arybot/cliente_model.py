@@ -9,6 +9,8 @@ import re
 from .parser import normalize_station, STATIONS
 from .regimen_fiscal import validar_regimen
 
+CODIGO_RFC_DUPLICADO = 'RFC_YA_REGISTRADO'
+
 
 class AltaClienteError(RuntimeError):
     """Validación o protección que impide continuar un alta."""

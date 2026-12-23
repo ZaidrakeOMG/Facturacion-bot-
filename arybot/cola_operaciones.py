@@ -9,7 +9,7 @@ import time
 from .cola_local import ColaLocal
 from .cola_modelo import (ajustes_cola,datos_alta,factura_datos,como_solicitud,clave_trabajo,
                          ColaError,ESTADOS_REVISION)
-from .cliente_model import AltaCliente
+from .cliente_model import AltaCliente, CODIGO_RFC_DUPLICADO
 from .coincidencia_fiscal import CoincidenciaFiscalError, CODIGO_VERIFICACION_FISCAL
 from .cliente_facturacion import (ClienteSinRegimenError, ClienteNoRegistradoError,
                                  CODIGO_SIN_REGIMEN, CODIGO_NO_REGISTRADO)
@@ -263,6 +263,7 @@ class ColaOperaciones:
         ctx=trabajo_actual.set('')
         job=None
         cerrar_sesion=False
+        cierre_duplicado=None
         motivo_cierre=""
         secuencia=None
         try:
@@ -378,6 +379,22 @@ class ColaOperaciones:
                 alta_abierta=(kind=='ALTA' and step.startswith(('ALTA EFECTIVO','ALTA: validar autorización')))
                 borrador_cancelado=False
                 if alta_abierta and job['accion']!='aceptar' and self.alta is not None:
+                    try:
+                        objetivo=self.alta.rechazar_rfc_duplicado(ident)
+                    except Exception:
+                        objetivo=None
+                        self.log('No se pudo identificar el aviso de RFC. Se comprobará el borrador.')
+                    if isinstance(objetivo,tuple) and len(objetivo)==2:
+                        cierre_duplicado=objetivo
+                        cerrar_sesion=True
+                        motivo_cierre='RFC DUPLICADO'
+                        reason='RFC ya registrado en Polaris. Se omitió el alta sin guardar otro cliente.'
+                        self.store.finish(ident,'REVISION_REQUERIDA',reason=reason,
+                                          result={'codigo_cliente':CODIGO_RFC_DUPLICADO})
+                        self.log(reason+' Se cerrará Polaris para atender la siguiente solicitud.')
+                        self._notice(self.store.get(ident),'revision')
+                        self._changed(ident)
+                        return True
                     try:borrador_cancelado=self.alta.cancelar_borrador_fallido(ident) is True
                     except Exception:
                         self.log('No se pudo confirmar la cancelación del borrador. Se comprobará la pantalla.')
@@ -442,7 +459,7 @@ class ColaOperaciones:
             # Una excepción en los avisos, el diagnóstico o el propio
             # coordinador no debe dejar EJECUTANDO sin un consumidor.
             if not job:raise
-            cerrar_sesion=False
+            cerrar_sesion=cierre_duplicado is not None
             registro=self.store.get(job['id'])
             if registro and registro['estado']=='EJECUTANDO':
                 motivo='Error del coordinador. Resultado incierto. '+str(exc)
@@ -457,7 +474,8 @@ class ColaOperaciones:
             try:
                 if cerrar_sesion and self.polaris:
                     try:
-                        if self.polaris.cerrar_polaris_tras_solicitud(motivo_cierre) is False:
+                        destino={'objetivo':cierre_duplicado} if cierre_duplicado else {}
+                        if self.polaris.cerrar_polaris_tras_solicitud(motivo_cierre,**destino) is False:
                             raise ColaError('No se confirmó el cierre de Polaris.')
                         if job and job['tipo']=='ALTA' and self.alta is not None:
                             self.alta.liberar()

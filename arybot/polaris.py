@@ -1414,23 +1414,41 @@ class PolarisBot:
             self._cleanup_before_station_change_quick(main)
             return "Polaris limpio: ventanas emergentes cerradas"
 
-    def cerrar_polaris_tras_solicitud(self, motivo=""):
+    def cerrar_polaris_tras_solicitud(self, motivo="", *, objetivo=None):
         """Cierra completamente Polaris para que la siguiente solicitud empiece limpia.
 
         Primero intenta WM_CLOSE. Si una ventana modal deja el proceso atorado,
         termina únicamente el PID de Polaris que pertenece a la ventana validada.
         No reintenta la solicitud que acaba de finalizar/fallar.
         """
-        main=self._find_title(self.pcfg.get("ventana_principal_regex",r".*Polaris Facturacion.*"))
-        login=self._find_title(self.pcfg.get("ventana_login_regex",r".*Entrada al Sistema.*Polaris.*"))
+        if objetivo is not None:
+            # Un alta con aviso de RFC sólo permite cerrar la instancia del borrador.
+            main,pid_esperado=objetivo
+            login=None
+            if not main or not pid_esperado or self._pid_window(main)!=pid_esperado:
+                raise PolarisError("Cambió la sesión del alta. No se cerró otra instancia de Polaris.")
+        else:
+            main=self._find_title(self.pcfg.get("ventana_principal_regex",r".*Polaris Facturacion.*"))
+            login=self._find_title(self.pcfg.get("ventana_login_regex",r".*Entrada al Sistema.*Polaris.*"))
         target=main or login
         if not target:
             self.log("SESION: Polaris ya estaba cerrado.")
             return True
 
-        pid=self._pid_window(target)
+        pid=pid_esperado if objetivo is not None else self._pid_window(target)
         if not pid or pid==os.getpid():
             raise PolarisError("No pude validar el proceso de Polaris para cerrarlo.")
+
+        import psutil
+        proceso_alta=None
+        if objetivo is not None:
+            # Mantener la identidad del proceso si Windows recicla el PID durante la espera.
+            try:
+                proceso_alta=psutil.Process(pid)
+            except psutil.NoSuchProcess:
+                return True
+            if self._pid_window(main)!=pid:
+                raise PolarisError("La ventana del alta ya no pertenece al mismo proceso.")
 
         self.log("SESION: cerrando Polaris al terminar solicitud"
                  +(f" ({motivo})" if motivo else "")+"...")
@@ -1445,7 +1463,6 @@ class PolarisBot:
         except Exception:
             pass
 
-        import psutil
         end=time.monotonic()+3.0
         while time.monotonic()<end:
             if not psutil.pid_exists(pid):
@@ -1456,7 +1473,9 @@ class PolarisBot:
 
         # Si quedó un modal/MDI impidiendo cerrar, terminar SOLO el PID validado.
         try:
-            proc=psutil.Process(pid)
+            if proceso_alta is not None and not proceso_alta.is_running():
+                return True
+            proc=proceso_alta if proceso_alta is not None else psutil.Process(pid)
             name=(proc.name() or "").casefold()
             exe=""
             try:

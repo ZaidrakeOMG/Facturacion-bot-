@@ -27,6 +27,7 @@ from .cliente_model import AltaCliente, AltaClienteError
 from .regimen_fiscal import texto_regimen, normalizar_regimen
 from . import polaris as pmod
 from .alta_texto import TextoWindows, TextoControlError, normalizar_campo
+from .dialogos_cfdi import normalizar
 
 
 class ControlAltaNoIdentificado(AltaClienteError):
@@ -239,6 +240,20 @@ class AltaClientes:
             self.bot.log('ALTA: Polaris muestra número de cliente y terminó la edición. No se abrió facturación.')
             return {'estado':'ALTA_CONFIRMADA_EN_PANTALLA','numero_cliente':number}
 
+    def rechazar_rfc_duplicado(self,ident):
+        """Devuelve la ventana y el PID a cerrar sólo para un alta propia sin guardar."""
+        with self._exclusive():
+            borrador=self._borrador_cola
+            if not borrador or borrador[0]!=ident:return None
+            _,sol,main,form,pid=borrador
+            self.diario.revisar(sol)
+            if self.ui.rechazar_rfc_duplicado(main,form,sol.estacion,pid) is not True:
+                return None
+            # No volver a leer ni editar el RFC. Polaris puede vaciarlo al elegir No.
+            self._borrador_cola=None
+            self.pendiente=None
+            return main,pid
+
     def cancelar_borrador_fallido(self,ident):
         """Descartar exclusivamente un alta nueva de este trabajo, antes de Aceptar."""
         with self._exclusive():
@@ -293,6 +308,63 @@ class PantallaAlta:
 
     @property
     def wg(self): return pmod.win32gui
+
+    def rechazar_rfc_duplicado(self,main,form,station,pid):
+        """Identifica el aviso antes de Aceptar, sin reactivar el formulario bloqueado."""
+        wg=self.wg
+        dlg=wg.GetForegroundWindow()
+        if not pid or not dlg or dlg in (main,form):return False
+        if any(not self.bot._window_exists_visible(h) or self.bot._pid(h)!=pid
+               for h in (main,form,dlg)):return False
+        if self.bot._class_name(dlg).upper() not in ('#32770','TMESSAGEFORM','TMSGDLG'):
+            return False
+        if not all(re.fullmatch(self.TITULO,wg.GetWindowText(h) or '',re.I) for h in (form,dlg)):
+            return False
+        if not wg.IsWindowEnabled(dlg) or not self.bot._station_is_active(main,station):
+            return False
+        # Windows puede asignar la ventana principal como propietario de un modal MDI.
+        if (wg.IsWindowEnabled(main) and wg.IsWindowEnabled(form)
+                and not {main,form}.intersection(self.bot._cleanup_chain(dlg))):
+            return False
+        hijos=[]
+        def recoger(h,_):
+            hijos.append(h)
+            return True
+        wg.EnumChildWindows(dlg,recoger,None)
+        etiquetas=[]
+        botones={}
+        for h in hijos:
+            if not self.bot._window_exists_visible(h):continue
+            if self.bot._pid(h)!=pid:return False
+            clase=self.bot._class_name(h).upper()
+            if clase=='STATIC' and (wg.GetWindowLong(h,-16) & 0x1f)==3:
+                continue  # SS_ICON: WM_GETTEXT puede devolver el identificador del icono.
+            if clase not in ('STATIC','TSTATICTEXT','TLABEL','BUTTON','TBUTTON','TBITBTN'):
+                return False
+            texto=normalizar(self._texto.leer(h))
+            if clase in ('BUTTON','TBUTTON','TBITBTN'):
+                if not wg.IsWindowEnabled(h) or texto in botones:return False
+                botones[texto]=h
+            else:
+                etiquetas.append(texto)
+        if (''.join(etiquetas)!='EXISTEOTROCLIENTECONESERFCDESEACONTINUAR'
+                or set(botones)!={'SI','NO'}):return False
+        no=botones['NO']
+        pmod.pyautogui.failSafeCheck()
+        if (wg.GetForegroundWindow()!=dlg or self.bot._pid(main)!=pid or self.bot._pid(dlg)!=pid
+                or not self.bot._is_descendant_or_same(dlg,no) or not wg.IsWindowEnabled(no)
+                or normalizar(self._texto.leer(no))!='NO'):return False
+        # Nunca Enter: el botón predeterminado es Sí. Si el aviso se atasca,
+        # el cierre de la sesión validada se encarga de terminar ese Polaris.
+        try:
+            wg.PostMessage(no,0x00F5,0,0)  # BM_CLICK
+        except Exception:  # PostMessage también puede lanzar pywintypes.error.
+            self.bot.log('ALTA: no se pudo pulsar No. Se cerrará el Polaris de esta solicitud.')
+        else:
+            for _ in range(12):
+                if not self.bot._window_exists_visible(dlg):break
+                time.sleep(.1)
+        return True
 
     def _form(self,main):
         candidates=[]
