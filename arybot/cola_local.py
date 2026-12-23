@@ -101,8 +101,8 @@ class ColaLocal:
         with self.connect() as c:return [self.unpack(r) for r in c.execute(f"""SELECT * FROM trabajos
             WHERE {where}
             ORDER BY CASE WHEN estado='EJECUTANDO' THEN 0
-                          WHEN estado IN ('PREPARADA_ALTA','PREPARADA_FACTURA','REVISION_REQUERIDA','PRUEBA_PENDIENTE','ACEPTAR_ALTA') THEN 1
-                          WHEN estado='EN_COLA' THEN 2 ELSE 3 END,
+                          WHEN estado IN ('PREPARADA_ALTA','PREPARADA_FACTURA','PRUEBA_PENDIENTE','ACEPTAR_ALTA') THEN 1
+                          WHEN estado='EN_COLA' THEN 2 WHEN estado='REVISION_REQUERIDA' THEN 3 ELSE 4 END,
                      CASE WHEN estado='EN_COLA' THEN creado ELSE -creado END, id
             LIMIT ?""",(limit,))]
 
@@ -117,6 +117,18 @@ class ColaLocal:
 
     def pause(self, reason='Pausada por el operador'):
         with self.connect(True) as c:self._set(c,'pausada','1');self._set(c,'motivo_pausa',reason)
+
+    @classmethod
+    def _esperar_pantalla(cls,c,ident=''):
+        # La comprobación pertenece al escritorio, nunca a la vida de una
+        # revisión. No hay que cerrar la incidencia para atender otro folio.
+        cls._set(c,'pendiente_comprobar_polaris','1')
+        cls._set(c,'comprobacion_id',ident)
+        cls._set(c,'pausada','1')
+        cls._set(c,'motivo_pausa','Esperando que Polaris quede libre. Continuación automática.')
+
+    def esperar_pantalla(self):
+        with self.connect(True) as c:self._esperar_pantalla(c)
 
     def pause_if_idle(self):
         """Reserva la pantalla para un diálogo local sin carrera contra claim()."""
@@ -160,23 +172,28 @@ class ColaLocal:
                     block=c.execute("SELECT valor FROM ajustes WHERE clave='bloqueo'").fetchone()
                     if block and block[0]==r['id']: self._set(c,'bloqueo','')
                 else:
-                    c.execute("UPDATE trabajos SET estado='REVISION_REQUERIDA',motivo=?,actualizado=? WHERE id=?",
-                              ('La aplicación se cerró con una operación o captura pendiente. Verifique Polaris; no se reintenta.',now,r['id']))
+                    riesgo=int(bool(r['riesgo_cfdi']) or
+                               (r['estado']=='EJECUTANDO' and r['tipo']=='FACTURA' and not r['seguro']))
+                    c.execute("UPDATE trabajos SET estado='REVISION_REQUERIDA',motivo=?,riesgo_cfdi=?,actualizado=?,terminado=? WHERE id=?",
+                              ('La aplicación se cerró con una operación o captura pendiente. Verifique Polaris; no se reintenta.',riesgo,now,now,r['id']))
+                    self._esperar_pantalla(c)
             c.execute("UPDATE avisos SET estado='ENVIO_INCIERTO',detalle=?,actualizado=? WHERE estado='ENVIANDO'",
                       ('El programa se cerró durante un envío. Revisar Enviados antes de reenviar.',now))
-            # Una revisión individual puede continuar en paralelo con otros casos,
-            # SALVO si se reservó la pantalla durante timbrado/envío incierto.
+            # Migrar los bloqueos permanentes de versiones anteriores. La
+            # referencia sigue en revisión y sólo se protege el mismo folio.
             old=c.execute("SELECT valor FROM ajustes WHERE clave='bloqueo'").fetchone()
             reserved = old[0] if old else ''
             pending = c.execute("SELECT 1 FROM trabajos WHERE id=? AND estado='REVISION_REQUERIDA'",
                                 (reserved,)).fetchone() if reserved else None
             comprobar = c.execute(
                 "SELECT valor FROM ajustes WHERE clave='pendiente_comprobar_polaris'").fetchone()
+            self._set(c,'bloqueo','')
+            if pending:
+                c.execute("UPDATE trabajos SET riesgo_cfdi=1 WHERE id=? AND tipo='FACTURA' AND seguro=0",
+                          (reserved,))
             if pending or (comprobar and comprobar[0]=='1'):
-                self._set(c,'pausada','1')
-                self._set(c,'motivo_pausa','Confirma en Polaris que no hay un timbrado o envío anterior en curso.')
+                self._esperar_pantalla(c,reserved if pending else '')
             else:
-                self._set(c,'bloqueo','')
                 self._set(c,'pausada','0')
                 self._set(c,'motivo_pausa','')
         return [self.get(r['id']) for r in rows]
@@ -239,6 +256,7 @@ class ColaLocal:
                 raise ColaError('Hay una captura interactiva pendiente en Polaris. Resuélvala antes de continuar.')
             if comprobar and comprobar[0]=='1':
                 self._set(c,'pendiente_comprobar_polaris','0')
+                self._set(c,'comprobacion_id','')
             self._set(c,'pausada','0');self._set(c,'motivo_pausa','');self._set(c,'bloqueo','')
 
     def claim(self, production_allowed=True):
@@ -246,6 +264,7 @@ class ColaLocal:
             # Exclusión adicional incluso si accidentalmente se llama dos veces al consumidor.
             if c.execute("SELECT 1 FROM trabajos WHERE estado='EJECUTANDO' LIMIT 1").fetchone():return None
             meta=dict(c.execute('SELECT clave,valor FROM ajustes'))
+            if meta.get('pendiente_comprobar_polaris')=='1':return None
             block=meta.get('bloqueo','')
             if block:
                 r=c.execute("SELECT * FROM trabajos WHERE id=? AND estado='ACEPTAR_ALTA'",(block,)).fetchone()
@@ -267,18 +286,20 @@ class ColaLocal:
             job=self.unpack(r);job['accion']='aceptar' if previous=='ACEPTAR_ALTA' else 'preparar'
             job['estado']='EJECUTANDO'; return job
 
-    def finish(self,ident,state,*,result=None,reason='',hold=False):
+    def finish(self,ident,state,*,result=None,reason='',hold=False,comprobar_pantalla=False):
         now=time.time()
         with self.connect(True) as c:
             row=c.execute('SELECT * FROM trabajos WHERE id=?',(ident,)).fetchone()
             result=dict(result or {})
             riesgo=int(row['riesgo_cfdi']) if row else 0
-            archived_hold=bool(row and row['archivado'] and hold)
+            if comprobar_pantalla and row and row['tipo']=='FACTURA' and not row['seguro']:
+                riesgo=1
+            archived_hold=bool(row and row['archivado'] and (hold or comprobar_pantalla))
             if row and row['archivado']:
                 previous=json.loads(row['resultado'] or '{}')
                 archivo=previous.get('archivo_operador',{})
                 archivo.update(estado_final=state,fecha_final=now,
-                               resultado_no_verificado=bool(hold or state=='REVISION_REQUERIDA'))
+                               resultado_no_verificado=bool(hold or comprobar_pantalla or state=='REVISION_REQUERIDA'))
                 result['archivo_operador']=archivo
                 if archived_hold:
                     # La fila ya no está disponible para «Resolver bloqueo».
@@ -290,12 +311,10 @@ class ColaLocal:
                             'Comprueba Polaris antes de reanudar; no se reintentará automáticamente.')
             c.execute('UPDATE trabajos SET estado=?,resultado=?,motivo=?,riesgo_cfdi=?,actualizado=?,terminado=? WHERE id=?',
                       (state,json.dumps(result,ensure_ascii=False),reason,riesgo,now,now,ident))
-            if archived_hold:
+            if archived_hold or comprobar_pantalla:
                 old=c.execute("SELECT valor FROM ajustes WHERE clave='bloqueo'").fetchone()
                 if old and old[0]==ident: self._set(c,'bloqueo','')
-                self._set(c,'pausada','1')
-                self._set(c,'pendiente_comprobar_polaris','1')
-                self._set(c,'motivo_pausa','La solicitud retirada terminó sin confirmar la pantalla. Comprueba Polaris antes de continuar.')
+                self._esperar_pantalla(c,ident)
             elif hold:
                 # hold=True sólo se usa si hay una ventana todavía comprometida:
                 # preparación interactiva o CFDI/envío posiblemente en proceso.
@@ -308,7 +327,7 @@ class ColaLocal:
                 if old and old[0]==ident:
                     self._set(c,'bloqueo','')
                     # Al resolver el bloqueo, continuar automáticamente si no queda otra revisión.
-                    pending=c.execute("SELECT 1 FROM trabajos WHERE estado IN ('PREPARADA_ALTA','PREPARADA_FACTURA','REVISION_REQUERIDA','PRUEBA_PENDIENTE','ACEPTAR_ALTA') LIMIT 1").fetchone()
+                    pending=c.execute("SELECT 1 FROM trabajos WHERE estado IN ('PREPARADA_ALTA','PREPARADA_FACTURA','PRUEBA_PENDIENTE','ACEPTAR_ALTA') LIMIT 1").fetchone()
                     if not pending:
                         self._set(c,'pausada','0')
                         self._set(c,'motivo_pausa','')
@@ -384,6 +403,12 @@ class ColaLocal:
             if not r or r[0] not in ESTADOS_REVISION:raise ColaError('La solicitud no está en revisión o todavía se está ejecutando.')
             state='PRUEBA_CERRADA' if r[0] in {'PREPARADA_ALTA','PREPARADA_FACTURA','PRUEBA_PENDIENTE'} else 'REVISION_CERRADA'
             c.execute('UPDATE trabajos SET estado=?,actualizado=? WHERE id=?',(state,time.time(),ident))
+            ajustes=dict(c.execute('SELECT clave,valor FROM ajustes'))
+            if ajustes.get('pendiente_comprobar_polaris')=='1':
+                if ajustes.get('comprobacion_id')!=ident:return
+                self._set(c,'pendiente_comprobar_polaris','0')
+                self._set(c,'comprobacion_id','')
+            if ajustes.get('bloqueo') and ajustes['bloqueo']!=ident:return
             # Al cerrar una revisión, reanuda automáticamente si no queda otra
             # preparación interactiva ocupando Polaris. REVISION_REQUERIDA no bloquea.
             nextrow=c.execute("SELECT id FROM trabajos WHERE estado IN ('PREPARADA_ALTA','PREPARADA_FACTURA','PRUEBA_PENDIENTE','ACEPTAR_ALTA') ORDER BY creado LIMIT 1").fetchone()

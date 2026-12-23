@@ -22,7 +22,7 @@ def main():
         from waitress import create_server
         from .gui import App, BASE
         from .instancia import InstanciaBot
-        from .portal_http import PortalWSGI, cargar_ajustes
+        from .portal_http import PortalWSGI, cargar_ajustes, MAX_BODY
         from .portal_red import PortalRedWSGI
     except ImportError as exc:
         import traceback
@@ -80,7 +80,7 @@ def main():
                 return
             try:
                 args = dict(host=settings['escuchar_en'], port=settings['puerto'], threads=4,
-                            max_request_body_size=2 * 1024 * 1024 * 4 // 3 + 32768, max_request_header_size=16384,
+                            max_request_body_size=MAX_BODY, max_request_header_size=16384,
                             connection_limit=50, channel_timeout=30, expose_tracebacks=False,
                             clear_untrusted_proxy_headers=True)
                 network_app = PortalRedWSGI(self.portal, settings)
@@ -95,7 +95,7 @@ def main():
                 self.portal_status.set('Portal activo en ' + settings['escuchar_en'] + ':'
                     + str(settings['puerto']) + ('. Solicitudes desde IIS: '
                     + settings['proxy_confiable'] if network_app.lan else '. Solo modo local.'))
-                self.log('Bot y portal activos en una sola instancia. Consulta Resultados y avisos.')
+                self.log('[COLA-AUTO-1] Bot y portal activos. Las incidencias se registran por solicitud.')
             except Exception as exc:
                 self.portal.pausar_recepcion()
                 if self.web_server:

@@ -24,10 +24,10 @@ class ColaTab(ttk.Frame):
         self.nb=ttk.Notebook(self);self.nb.pack(fill='both',expand=True,pady=(10,0))
         jobs=ttk.Frame(self.nb,padding=6);opts=ttk.Frame(self.nb,padding=12);mails=ttk.Frame(self.nb,padding=6)
         self.nb.add(jobs,text='Solicitudes');self.nb.add(opts,text='Avisos y tiempos');self.nb.add(mails,text='Correos al cliente')
-        cols=('id','tipo','estacion','folio','facturado')
+        cols=('id','tipo','estacion','folio','facturado','estado')
         self.tree=ttk.Treeview(jobs,columns=cols,show='headings',height=12,selectmode='browse')
-        labels=('Solicitud','Trámite','Estación','Folio / RFC','¿Se facturó?')
-        widths=(160,100,140,190,120)
+        labels=('Solicitud','Trámite','Estación','Folio / RFC','¿Se facturó?','Estado / incidencia')
+        widths=(148,82,115,138,105,240)
         for c,label,w in zip(cols,labels,widths):self.tree.heading(c,text=label);self.tree.column(c,width=w,minwidth=40)
         vs=ttk.Scrollbar(jobs,orient='vertical',command=self.tree.yview);self.tree.configure(yscrollcommand=vs.set)
         vs.pack(side='right',fill='y');self.tree.pack(fill='both',expand=True)
@@ -445,7 +445,8 @@ class ColaTab(ttk.Frame):
             estado='Solicitud actual retirada de la lista. Polaris sigue procesándola; no se fuerza el cierre.'
         elif state['pausada']:
             if self.cola.store.meta('pendiente_comprobar_polaris')=='1':
-                estado='ATENCIÓN EN PAUSA: comprobando que Polaris esté libre. Si quedó una captura abierta, resuélvela y pulsa Reanudar.'
+                estado=('Pausa del operador.' if self.cola._operator_pause else
+                        'Esperando que Polaris quede libre. La siguiente solicitud iniciará automáticamente.')
             else:
                 causa=state['motivo'] or 'Revisa Polaris antes de reanudar.'
                 estado='ATENCIÓN DETENIDA: '+causa
@@ -463,8 +464,12 @@ class ColaTab(ttk.Frame):
             # Una solicitud recibida no es un fracaso; no mostrar NO mientras
             # espera ni ante un timbrado incierto que deba comprobarse.
             visible=resultado if r['tipo']=='FACTURA' and resultado in ('SÍ','NO') else ''
+            situacion=r['estado'].replace('_',' ')
+            if r['estado']=='REVISION_REQUERIDA':
+                prefijo='SIN CONFIRMAR' if resultado=='SIN CONFIRMAR' else 'ERROR'
+                situacion=prefijo+' · '+' '.join((r['motivo'] or 'Ver detalle').split())
             tabla.append((r['id'],(tracking(r['id']),r['tipo'],r['datos'].get('estacion',''),
-                r['datos'].get('ticket') or r['datos'].get('rfc',''),visible)))
+                r['datos'].get('ticket') or r['datos'].get('rfc',''),visible,situacion)))
         self._sync(self.tree,tabla)
         notices=self.cola.store.notices(only_visible=True)
         self._sync(self.mailtree,[(r['id'],(datetime.fromtimestamp(r['creado']).strftime('%d/%m %H:%M:%S'),r['evento'],r['correo'],r['estado'])) for r in notices])

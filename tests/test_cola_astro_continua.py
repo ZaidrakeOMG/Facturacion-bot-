@@ -1,0 +1,245 @@
+"""Portal WSGI + cola SQLite reales con un escritorio y datos fiscales simulados."""
+from datetime import date
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from arybot.alta_clientes import AltaClientes
+from arybot.cliente_model import AltaClienteError
+from arybot.cola_modelo import SolicitudDuplicada
+from arybot.cola_operaciones import ColaOperaciones
+from arybot.constancia_fiscal import IdentidadFiscal
+from arybot.parser import Solicitud
+from arybot.portal_http import PortalWSGI, DEFAULTS, MAX_BODY
+from arybot.portal_red import PortalRedWSGI
+
+
+def alta(letra):
+    rfc=letra*4+'010101AAA'
+    return dict(tipo='ALTA',estacion='ARY IV',rfc=rfc,rfc_confirmacion=rfc,
+                correo='demo@example.com',correo_confirmacion='demo@example.com',
+                confirmado=True,razon_social='DEMO',codigo_postal='01234',regimen_fiscal='626')
+
+
+def factura(ticket):
+    return Solicitud(estacion='ARY IV',rfc='AAA010101AAA',ticket=str(ticket),
+                     fecha_ticket=date.today().isoformat(),forma_pago='EFECTIVO',
+                     correo_destino='demo@example.com',remitente='demo@example.com')
+
+
+class ColaAstro(TestCase):
+    def setUp(self):
+        tmp=TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name)
+        self.cfg={'app':{'modo_prueba':False}}
+        self.bot=Mock(base=self.base,cfg=self.cfg,diag=None)
+        self.bot._lock=threading.Lock()
+        self.bot._pid.return_value=100
+        self.bot.pantalla_libre_para_nueva_solicitud.return_value=True
+        self.bot.invoice.return_value='ENVIO_SOLICITADO'
+        self.alta=Mock(pendiente=None)
+        self.alta.registrar.return_value={'numero_cliente':'123'}
+        self.q=ColaOperaciones(self.base,self.cfg,self.bot,Mock(),alta=self.alta,avisos=Mock())
+        self.addCleanup(self.q.detener)
+        for target in ('arybot.evidencia_sql.publicar_solicitud','arybot.evidencia_factura.guardar',
+                       'arybot.evidencia_secuencia.guardar_fallo','arybot.evidencia_secuencia.Secuencia',
+                       'arybot.portal_http.piloto_habilitado'):
+            p=patch(target,return_value=Mock() if target.endswith('.Secuencia') else False)
+            p.start()
+            self.addCleanup(p.stop)
+        settings=dict(DEFAULTS,permitir_facturacion_real=True)
+        app=PortalWSGI(self.q,self.cfg,settings,self.base,secret=b'x'*48)
+        self.web=PortalRedWSGI(app,settings)
+        self.cookie=self.csrf=''
+        options=self.http('/opciones')
+        self.csrf=options['csrf']
+
+    def http(self,path,data=None,n=1,code=200):
+        raw=json.dumps(data).encode()
+        env={'REMOTE_ADDR':'127.0.0.1','REQUEST_METHOD':'POST' if data else 'GET',
+             'PATH_INFO':'/api/facturacion'+path,'HTTP_ORIGIN':'http://127.0.0.1:8765',
+             'CONTENT_TYPE':'application/json','CONTENT_LENGTH':str(len(raw)),
+             'wsgi.input':BytesIO(raw),'HTTP_X_ARY_MODE':'real','HTTP_COOKIE':self.cookie,
+             'HTTP_X_ARY_CSRF':self.csrf,'HTTP_X_ARY_REQUEST_ID':f'{n:032x}'}
+        start=Mock()
+        body=json.loads(b''.join(self.web(env,start)))
+        status,headers=start.call_args.args
+        self.assertEqual(int(status[:3]),code,body)
+        if 'Set-Cookie' in dict(headers):
+            self.cookie=dict(headers)['Set-Cookie'].split(';')[0]
+        return body
+
+    def estado(self,recibo):
+        return self.http('/estado',{'seguimiento':recibo['seguimiento']})['estado']
+
+    def test_exito_error_y_exito_con_seguimiento_astro(self):
+        def registrar(sol,**kwargs):
+            if sol.rfc.startswith('B'):
+                self.bot.etapa_alerta='ALTA EFECTIVO 5/7: régimen'
+                raise AltaClienteError('No se reconoció el régimen')
+            return {'numero_cliente':'10'}
+        self.alta.registrar.side_effect=registrar
+        self.alta.cancelar_borrador_fallido.return_value=True
+        recibos=[self.http('/solicitudes',alta(letra),i,201) for i,letra in enumerate('ABC')]
+        for _ in recibos:self.assertTrue(self.q.ejecutar_una())
+        self.assertFalse(self.q.ejecutar_una())
+        self.assertEqual([self.estado(r) for r in recibos],
+                         ['ALTA_CONFIRMADA','REVISION_REQUERIDA','ALTA_CONFIRMADA'])
+        self.assertEqual(self.alta.registrar.call_count,3)
+        self.assertEqual(self.alta.cancelar_borrador_fallido.call_count,1)
+        self.assertIn('régimen',self.q.store.list()[0]['motivo'])
+        self.assertFalse(self.q.store.status()['bloqueo'])
+        self.assertFalse(self.q.store.status()['pausada'])
+        self.assertEqual(self.http('/solicitudes',alta('B'),1)['referencia'],recibos[1]['referencia'])
+        self.assertFalse(self.q.ejecutar_una())
+
+    def test_factura_grande_con_pdf_y_foto_llega_al_mismo_receptor(self):
+        payload=dict(tipo='FACTURA',estacion='ARY IV',ticket='12345678',fecha_ticket=date.today().isoformat(),
+                     forma_pago='EFECTIVO',uso_cfdi='G03',correo='demo@example.com',
+                     correo_confirmacion='demo@example.com',confirmado=True,modo_ticket='codigo_barras',
+                     constancia_pdf='A'*1600000,foto_ticket='B'*1800000)
+        self.assertLess(len(json.dumps(payload)),MAX_BODY)
+        with patch('arybot.portal_modelo.leer_constancia_pdf_base64',
+                   return_value=IdentidadFiscal('AAA010101AAA','DEMO','CALLE')), \
+             patch('arybot.portal_modelo.analizar_codigo_barras_foto',return_value={'folio':'12345678'}):
+            recibo=self.http('/solicitudes',payload,code=201)
+        self.assertEqual(self.estado(recibo),'EN_COLA')
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.estado(recibo),'ENVIO_SOLICITADO')
+        self.bot.invoice.assert_called_once()
+
+    def test_incierto_bloquea_solo_su_folio(self):
+        self.bot.invoice.side_effect=[RuntimeError('Tiempo agotado'),'ENVIO_SOLICITADO']
+        self.bot.etapa_alerta='TIMBRADO: comprobación'
+        uno,_=self.q.encolar_factura(factura(321),safe=False)
+        dos,_=self.q.encolar_factura(factura(322),safe=False)
+        self.assertTrue(self.q.ejecutar_una())
+        self.bot.cerrar_polaris_tras_solicitud.assert_not_called()
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.q.store.get(uno['id'])['riesgo_cfdi'],1)
+        self.assertEqual(self.q.store.get(dos['id'])['estado'],'ENVIO_SOLICITADO')
+        with self.assertRaises(SolicitudDuplicada):self.q.encolar_factura(factura(321),safe=False)
+        self.assertEqual(self.bot.invoice.call_count,2)
+
+    def test_error_de_cierre_no_exige_reanudar(self):
+        self.bot.cerrar_polaris_tras_solicitud.side_effect=[RuntimeError('cierre lento'),True]
+        for n in (120,121):self.q.encolar_factura(factura(n),safe=False)
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.bot.invoice.call_count,2)
+        self.assertFalse(self.q.store.status()['pausada'])
+
+    def test_reinicio_con_bloqueo_anterior_y_pendiente(self):
+        primera,_=self.q.encolar_factura(factura(700),safe=False)
+        otra,_=self.q.encolar_factura(factura(701),safe=False)
+        self.q.store.finish(primera['id'],'REVISION_REQUERIDA',hold=True,reason='Posible CFDI')
+        self.q.detener()
+        q=ColaOperaciones(self.base,self.cfg,self.bot,Mock(),avisos=Mock())
+        self.addCleanup(q.detener)
+        self.assertTrue(q.ejecutar_una())
+        self.assertEqual(q.store.get(primera['id'])['estado'],'REVISION_REQUERIDA')
+        self.assertEqual(q.store.get(primera['id'])['riesgo_cfdi'],1)
+        self.assertEqual(q.store.get(otra['id'])['estado'],'ENVIO_SOLICITADO')
+        self.bot.invoice.assert_called_once()
+
+    def test_pausa_explicita_permite_recepcion_pero_no_procesa(self):
+        self.q.pausar()
+        recibo=self.http('/solicitudes',alta('D'),code=201)
+        self.assertFalse(self.q.ejecutar_una())
+        self.assertEqual(self.estado(recibo),'EN_COLA')
+        self.q.iniciar_cola()
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.estado(recibo),'ALTA_CONFIRMADA')
+
+    def test_consume_mientras_el_portal_recibe_sin_repetir(self):
+        dentro=threading.Event()
+        salir=threading.Event()
+        terminado=threading.Event()
+        def registrar(sol,**kwargs):
+            if sol.rfc.startswith('A'):
+                dentro.set()
+                if not salir.wait(4):raise AssertionError('Tiempo de prueba agotado')
+                raise AltaClienteError('fallo de datos')
+            return {'numero_cliente':'123'}
+        def evento(tipo,ident):
+            if tipo=='trabajo' and self.q.store.get(ident)['estado']=='ALTA_CONFIRMADA':
+                terminado.set()
+        self.q.on_event=evento
+        self.alta.registrar.side_effect=registrar
+        self.q.iniciar_hilos()
+        try:
+            uno=self.http('/solicitudes',alta('A'),1,201)
+            self.assertTrue(dentro.wait(3))
+            dos=self.http('/solicitudes',alta('B'),2,201)
+            self.assertEqual(self.estado(dos),'EN_COLA')
+            self.assertEqual(self.estado(uno),'EJECUTANDO')
+            self.assertEqual(self.http('/solicitudes',alta('A'),1)['referencia'],uno['referencia'])
+            salir.set()
+            self.assertTrue(terminado.wait(3))
+            self.assertEqual(self.estado(dos),'ALTA_CONFIRMADA')
+            self.assertEqual(self.estado(uno),'REVISION_REQUERIDA')
+            self.assertEqual(self.alta.registrar.call_count,2)
+        finally:
+            salir.set()
+            self.q.detener()
+            self.q.thread.join(3)
+            self.q._clip_publisher.join(3)
+
+    def test_excepcion_tras_reservar_no_deja_fila_ejecutando(self):
+        a=self.http('/solicitudes',alta('A'),1,201)
+        b=self.http('/solicitudes',alta('B'),2,201)
+        with patch.object(self.q,'_changed',side_effect=RuntimeError('falla del panel')):
+            self.assertTrue(self.q.ejecutar_una())
+        self.assertFalse(self.q.store.status()['activa'])
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        self.assertEqual(self.estado(b),'ALTA_CONFIRMADA')
+        self.alta.registrar.assert_called_once()
+
+    def test_cancelacion_de_borrador_propio_y_continuacion(self):
+        ui=Mock()
+        ui.snapshot.return_value=dict(rfc='',numero='',nombre='',idcif='',correo='')
+        def escribir(main,form,key,value):
+            ui.snapshot.return_value[key]=value
+        ui.escribir.side_effect=escribir
+        ui.seleccionar_regimen.side_effect=AltaClienteError('Fallo de selección')
+        ui.cancelar_nuevo.return_value=True
+        self.q.alta=AltaClientes(self.bot,ui=ui)
+        a=self.http('/solicitudes',alta('A'),1,201)
+        dos,_=self.q.encolar_factura(factura(923),safe=False)
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        ui.aceptar.assert_not_called()
+        ui.cancelar_nuevo.assert_called_once()
+        self.assertFalse(self.q.store.status()['pausada'])
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.q.store.get(dos['id'])['estado'],'ENVIO_SOLICITADO')
+
+    def test_nunca_cancela_edicion_ajena(self):
+        ui=Mock()
+        ui.proteger_edicion_abierta.side_effect=AltaClienteError('Edición del operador')
+        self.q.alta=AltaClientes(self.bot,ui=ui)
+        self.http('/solicitudes',alta('A'),1,201)
+        self.assertTrue(self.q.ejecutar_una())
+        ui.nuevo.assert_not_called()
+        ui.cancelar_nuevo.assert_not_called()
+        self.bot.cerrar_polaris_tras_solicitud.assert_not_called()
+
+    def test_aceptar_incierto_no_vuelve_a_guardar_y_pasa_a_la_siguiente(self):
+        def fallo(*args,**kwargs):
+            self.bot.etapa_alerta='ALTA: Aceptar solicitado / verificación de guardado'
+            raise AltaClienteError('Número no confirmado')
+        self.alta.registrar.side_effect=fallo
+        self.http('/solicitudes',alta('A'),1,201)
+        dos,_=self.q.encolar_factura(factura(124),safe=False)
+        self.assertTrue(self.q.ejecutar_una())
+        self.bot.cerrar_polaris_tras_solicitud.assert_not_called()
+        self.alta.cancelar_borrador_fallido.assert_not_called()
+        self.assertTrue(self.q.ejecutar_una())
+        self.alta.registrar.assert_called_once()
+        self.assertEqual(self.q.store.get(dos['id'])['estado'],'ENVIO_SOLICITADO')

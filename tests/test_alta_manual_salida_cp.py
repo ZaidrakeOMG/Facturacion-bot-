@@ -188,13 +188,14 @@ class TransicionPostalTests(TestCase):
 
 
 class ColaAltaTests(TestCase):
-    def test_fallo_con_captura_abierta_no_cierra_y_bloquea_siguiente(self):
+    def test_fallo_con_captura_ajena_espera_solo_mientras_polaris_este_ocupado(self):
         with TemporaryDirectory() as folder:
             bot=Mock();alta=Mock();avisos=Mock();cfg={'app':{'modo_prueba':False}}
             def fail(*args,**kwargs):
                 bot.etapa_alerta='ALTA EFECTIVO 5/7: validando el código postal'
                 raise AltaClienteError('No se pudo validar el CP')
             alta.registrar.side_effect=fail
+            bot.pantalla_libre_para_nueva_solicitud.return_value=False
             q=ColaOperaciones(Path(folder),cfg,bot,Mock(),alta=alta,avisos=avisos)
             sol=AltaCliente.crear('ARY IV','AAAA010101AAA','','','demo@example.com',
                                  razon_social='CLIENTE DEMO',codigo_postal='01234',regimen_fiscal='626')
@@ -202,10 +203,23 @@ class ColaAltaTests(TestCase):
             q.iniciar_cola()
             self.assertTrue(q.ejecutar_una())
             self.assertEqual(q.store.get(row['id'])['estado'],'REVISION_REQUERIDA')
-            self.assertEqual(q.store.status()['bloqueo'],row['id'])
+            self.assertFalse(q.store.status()['bloqueo'])
+            self.assertEqual(q.store.meta('pendiente_comprobar_polaris'),'1')
             bot.cerrar_polaris_tras_solicitud.assert_not_called()
             alta.liberar.assert_not_called()
+            nueva=AltaCliente.crear('ARY IV','BBBB010101BBB','','','demo@example.com',
+                                   razon_social='OTRO DEMO',codigo_postal='01234',regimen_fiscal='626')
+            otro,_=q.encolar_alta(nueva,safe=False)
             self.assertFalse(q.ejecutar_una())
+            self.assertEqual(q.store.get(otro['id'])['estado'],'EN_COLA')
+            bot.pantalla_libre_para_nueva_solicitud.return_value=True
+            alta.registrar.side_effect=None
+            alta.registrar.return_value={'numero_cliente':'12'}
+            q._last_auto_probe=0
+            self.assertTrue(q.ejecutar_una())
+            self.assertEqual(q.store.get(otro['id'])['estado'],'ALTA_CONFIRMADA')
+            self.assertEqual(q.store.get(row['id'])['estado'],'REVISION_REQUERIDA')
+            self.assertEqual(alta.registrar.call_count,2)
             q.detener()
 
 if __name__=='__main__':main()

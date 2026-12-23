@@ -868,7 +868,8 @@ class App:
                 if st.get('activa'):
                     text='POLARIS TRABAJANDO: '+str(getattr(self.polaris,'etapa_alerta','Preparando ventana...'))
                 elif self.cola.store.meta('pendiente_comprobar_polaris')=='1':
-                    text='NUEVA ETAPA DE PRODUCCIÓN | Lista anterior archivada. Revisa Polaris y pulsa Reanudar atención automática.'
+                    text=('Pausa solicitada por el operador.' if self.cola._operator_pause else
+                          'Esperando que Polaris quede libre. La siguiente solicitud continuará automáticamente.')
                 elif st.get('bloqueo'):
                     text='ATENCIÓN DETENIDA: resultado de Polaris pendiente de confirmar. '+str(st.get('motivo',''))+' | Resultados y avisos > Resolver bloqueo confirmado.'
                 elif st.get('pausada'):

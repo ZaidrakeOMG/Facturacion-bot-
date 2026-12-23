@@ -47,7 +47,7 @@ class ColaOperaciones:
             if job['estado']=='EN_COLA':self._notice(job,'recibida')
 
     def _reactivar_automaticamente_tras_migracion(self):
-        """La lista archivada no debe detener facturas NUEVAS.
+        """Continuar automáticamente tras una incidencia, cierre o migración.
 
         Comprobar automáticamente las ventanas de Polaris en modo lectura;
         no tocar la solicitud antigua ni intentar repetir su CFDI. Respetar
@@ -60,7 +60,7 @@ class ColaOperaciones:
         state=self.store.status()
         if state.get('bloqueo') or state.get('activa'):
             return False
-        if not any(r['estado']=='EN_COLA' for r in self.store.list()):
+        if not state['conteos'].get('EN_COLA'):
             return False
         now=time.monotonic()
         if now-self._last_auto_probe<3.0:
@@ -75,12 +75,14 @@ class ColaOperaciones:
                     self.log('No se pudo comprobar Polaris automáticamente: '+str(exc))
         if not libre:
             if not self._auto_probe_reported:
-                self.log('Una factura nueva está pendiente. El bot comprobará '
-                         'automáticamente que Polaris esté libre, sin repetir '
-                         'las solicitudes antiguas.')
+                self.log('Polaris sigue ocupado. Continuación automática en cuanto quede libre. '
+                         'No se repetirá la operación anterior.')
                 self._auto_probe_reported=True
             return False
         try:
+            if self._operator_pause or self._stop.is_set():return False
+            if self.alta is not None and getattr(self.alta,'pendiente',None) is not None:
+                self.alta.liberar()
             self.store.resume(polaris_comprobado=True)
         except ColaError as exc:
             if not self._auto_probe_reported:
@@ -89,8 +91,7 @@ class ColaOperaciones:
             return False
         self._manual_pause=False
         self._auto_probe_reported=False
-        self.log('Polaris libre. Atención automática reactivada para '
-                 'solicitudes nuevas; los folios anteriores siguen archivados.')
+        self.log('Polaris libre. Se atiende la siguiente solicitud sin repetir la anterior.')
         try:self.on_event('cola','')
         except Exception:pass
         self._wake.set()
@@ -124,14 +125,15 @@ class ColaOperaciones:
         escribir el siguiente cliente sobre una factura todavía abierta.
         """
         try:
-            self.polaris.cerrar_polaris_tras_solicitud('PRUEBA SIN EMISIÓN '+kind)
+            if self.polaris.cerrar_polaris_tras_solicitud('PRUEBA SIN EMISIÓN '+kind) is False:
+                raise ColaError('No se confirmó el cierre de Polaris.')
             if kind == 'ALTA' and self.alta is not None:
                 self.alta.liberar()
         except Exception as exc:
             motivo=('La prueba NO emitió CFDI, pero Polaris no confirmó que la pantalla '
                     'se cerró sin guardar: '+str(exc)+'. Comprueba la ventana antes de continuar.')
             self.store.finish(ident,'REVISION_REQUERIDA',result={'resultado':'PRUEBA_SIN_EMISION'},
-                              hold=True,reason=motivo)
+                              comprobar_pantalla=True,reason=motivo)
             self.log('No se pasó al siguiente cliente porque no pudo cerrarse la pantalla de prueba: '+str(exc))
             self._notice(self.store.get(ident),'revision')
             return False
@@ -153,7 +155,9 @@ class ColaOperaciones:
             # congelados. Solo se respeta la pausa que el operador hizo en ESTA sesión
             # y los bloqueos interactivos reales (alta/factura preparada en pantalla).
             if state=='EN_COLA':
-                self._reactivar_automaticamente_tras_migracion()
+                # El receptor web nunca debe esperar una consulta al escritorio.
+                if self.thread is None:
+                    self._reactivar_automaticamente_tras_migracion()
                 st=self.store.status()
                 if not self._manual_pause and not st.get('bloqueo'):
                     try:
@@ -199,9 +203,6 @@ class ColaOperaciones:
             self._clip_publisher=threading.Thread(target=publicar_pendientes,args=(self.base,self._stop,self.log),daemon=True,name='ARY-evidencia-SQL')
             self._clip_publisher.start()
 
-        # Si quedó una pausa SOLO por archivar el historial, reanudar
-        # automáticamente cuando la pantalla real de Polaris esté libre.
-        self._reactivar_automaticamente_tras_migracion()
         # Si quedaron solicitudes EN_COLA de una ejecución anterior, arrancan solas.
         st=self.store.status()
         if st.get('conteos',{}).get('EN_COLA',0) and not st.get('bloqueo') and not self._manual_pause:
@@ -211,7 +212,6 @@ class ColaOperaciones:
         def loop():
             while not self._stop.is_set():
                 try:
-                    self._reactivar_automaticamente_tras_migracion()
                     if self.ejecutar_una():
                         continue
                 except Exception as exc:
@@ -237,7 +237,6 @@ class ColaOperaciones:
             return
         if self.thread is None or not self.thread.is_alive():
             self.iniciar_hilos()
-        self._reactivar_automaticamente_tras_migracion()
         self._wake.set()
 
     def iniciar_cola(self, *, polaris_comprobado=False):
@@ -257,6 +256,8 @@ class ColaOperaciones:
     def ocupada(self):return self._consumer.locked() or bool(self.store.status()['activa'])
 
     def ejecutar_una(self):
+        if self._operator_pause or self._stop.is_set():return False
+        self._reactivar_automaticamente_tras_migracion()
         if not self._consumer.acquire(blocking=False):return False
         from .auditoria import trabajo_actual, registrar
         ctx=trabajo_actual.set('')
@@ -284,7 +285,9 @@ class ColaOperaciones:
                         except Exception:
                             self.log('No se pudo iniciar el muestreo privado de Polaris.')
                     result=self.polaris.invoice(como_solicitud(data),test_mode=safe)
-                    if secuencia is not None:secuencia.detener()
+                    if secuencia is not None:
+                        try:secuencia.detener()
+                        except Exception:self.log('No se pudo finalizar la evidencia. Se conserva el resultado de Polaris.')
                     if result=='PRUEBA_OK' and safe:
                         cerrar_sesion=False
                         self._finalizar_prueba_sin_bloquear(ident,'FACTURA',result)
@@ -322,8 +325,7 @@ class ColaOperaciones:
                     elif kind=='PAGO':result=self.polaris.test_payment_only(data['forma_pago'])
                     elif kind=='LIMPIEZA':result=self.polaris.test_cleanup_only()
                     else:raise ColaError('Tipo de operación no permitido.')
-                    self.store.finish(ident,'PRUEBA_PENDIENTE',result={'resultado':str(result)},hold=True,
-                                      reason='Prueba concluida. Revise la pantalla y libere la revisión para continuar.')
+                    self._finalizar_prueba_sin_bloquear(ident,kind,result)
             except Exception as exc:
                 cuadros=[]
                 if secuencia is not None:
@@ -371,10 +373,14 @@ class ColaOperaciones:
                                      and step.startswith('FACTURACION:'))
                 receptor_pendiente=(kind=='FACTURA' and isinstance(exc, ReceptorNoVerificadoError))
                 alta_incierta=(kind=='ALTA' and step.startswith('ALTA: Aceptar solicitado'))
-                # Si comenzó a trabajar en Polaris, puede quedar un Insert/Edit
-                # Record abierto (también si detectó una edición del operador).
-                # No pedir cerrar la sesión ni permitir que otra tarea la limpie.
+                # Sólo cancelar un borrador de esta misma ejecución. Nunca
+                # adoptar una edición encontrada al entrar, ni tocar un guardado.
                 alta_abierta=(kind=='ALTA' and step.startswith(('ALTA EFECTIVO','ALTA: validar autorización')))
+                borrador_cancelado=False
+                if alta_abierta and job['accion']!='aceptar' and self.alta is not None:
+                    try:borrador_cancelado=self.alta.cancelar_borrador_fallido(ident) is True
+                    except Exception:
+                        self.log('No se pudo confirmar la cancelación del borrador. Se comprobará la pantalla.')
                 # Después del Aceptar de TIMBRADO, un error puede significar
                 # que el CFDI existe aunque todavía no se haya enviado correo.
                 # NO cerrar/terminar Polaris ni abrir otro cliente sobre un envío vivo.
@@ -386,14 +392,17 @@ class ColaOperaciones:
                             'Se limpiará Polaris antes de continuar; no se reintenta.')
                 elif alta_incierta:
                     cerrar_sesion=False
-                    reason=(str(exc)+' | Posible alta guardada. Revise el número de cliente en Polaris antes de liberar la revisión; no repita el registro.')
+                    reason=(str(exc)+' | Posible alta guardada. Verifica el número en Polaris antes de repetir el registro.')
+                elif borrador_cancelado:
+                    motivo_cierre='BORRADOR DE ALTA CANCELADO'
+                    reason=str(exc)+' | Borrador de esta solicitud cancelado sin guardar.'
                 elif alta_abierta:
                     cerrar_sesion=False
-                    reason=(str(exc)+' | Alta detenida sin confirmar guardado. Revisa la captura y guarda o cancela manualmente antes de liberar la revisión.')
+                    reason=(str(exc)+' | Alta sin confirmar. La siguiente solicitud avanzará cuando Polaris quede libre.')
                 elif fiscal_incierto:
                     cerrar_sesion=False
                     reason=(str(exc)+' | Posible CFDI timbrado o correo pendiente. '
-                            'Revisa Polaris y el folio antes de liberar esta revisión.')
+                            'Verifica el folio antes de volver a solicitarlo.')
                 else:
                     motivo_cierre='ERROR '+kind
                     reason=str(exc)
@@ -401,7 +410,8 @@ class ColaOperaciones:
                     from .auditoria import etapa_segura
                     reason=etapa_segura(step)+' | '+reason
                 self.store.finish(ident,'REVISION_REQUERIDA',
-                                  hold=fiscal_incierto or alta_incierta or alta_abierta,reason=reason,
+                                  comprobar_pantalla=fiscal_incierto or alta_incierta or (alta_abierta and not borrador_cancelado),
+                                  reason=reason,
                                   result={'codigo_cliente': (CODIGO_SIN_REGIMEN if sin_regimen
                                                             else CODIGO_NO_REGISTRADO if no_registrado
                                                             else CODIGO_VERIFICACION_FISCAL)}
@@ -410,6 +420,7 @@ class ColaOperaciones:
                 self._notice(self.store.get(ident), 'cliente_sin_regimen' if sin_regimen
                              else 'cliente_no_registrado' if no_registrado
                              else 'verificacion_fiscal' if verificacion_fiscal else 'revision')
+                self.log('Error en '+kind+' ARY-'+ident[:12].upper()+' ('+type(exc).__name__+'). Consulta Ver detalle.')
                 if self.alertas:
                     category='ALTA_CLIENTE' if kind=='ALTA' else ('ENVIO_FACTURA' if step.startswith('ENVIO_CORREO') else 'FACTURACION')
                     context={'origen':job['origen'],'id_solicitud':ident,'estacion':data.get('estacion',''),
@@ -418,19 +429,26 @@ class ColaOperaciones:
                     except Exception:self.log('No se pudo preparar la alerta interna; revise la solicitud.')
                 if receptor_pendiente and not fiscal_incierto:
                     self.log('RFC receptor sin confirmar: se omite esta solicitud y se limpia Polaris. No se pulsó Aceptar.')
-                elif alta_incierta:
-                    self.log('Alta con guardado incierto: Polaris sigue abierto y la cola espera revisión; no se repite Aceptar.')
-                elif alta_abierta:
-                    self.log('Alta detenida durante la captura: Polaris sigue abierto y la cola espera revisión; no se fuerza el cierre ni se pulsa Aceptar.')
+                elif alta_incierta or alta_abierta or fiscal_incierto:
+                    self.log('Incidencia registrada. Sigue la próxima solicitud en cuanto Polaris esté libre.')
                 elif sin_regimen or no_registrado:
                     self.log(str(exc)+' Se avisó al cliente; las demás solicitudes pueden continuar.')
-                elif fiscal_incierto:
-                    self.log('Resultado fiscal incierto: Polaris sigue abierto y la cola '
-                             'queda pausada hasta liberar esta revisión; no se repetirá timbrado.')
                 else:
                     self.log('Error antes del timbrado: solicitud a revisión. '
                              'Las demás solicitudes pueden continuar tras limpiar Polaris.')
             self._changed(ident)
+            return True
+        except Exception as exc:
+            # Una excepción en los avisos, el diagnóstico o el propio
+            # coordinador no debe dejar EJECUTANDO sin un consumidor.
+            if not job:raise
+            cerrar_sesion=False
+            registro=self.store.get(job['id'])
+            if registro and registro['estado']=='EJECUTANDO':
+                motivo='Error del coordinador. Resultado incierto. '+str(exc)
+                self.store.finish(job['id'],'REVISION_REQUERIDA',reason=motivo,comprobar_pantalla=True)
+                self._notice(self.store.get(job['id']),'revision')
+            self.log('Incidencia de cola '+job['id'][:12]+' — '+str(exc))
             return True
         finally:
             if secuencia is not None:
@@ -439,12 +457,12 @@ class ColaOperaciones:
             try:
                 if cerrar_sesion and self.polaris:
                     try:
-                        self.polaris.cerrar_polaris_tras_solicitud(motivo_cierre)
+                        if self.polaris.cerrar_polaris_tras_solicitud(motivo_cierre) is False:
+                            raise ColaError('No se confirmó el cierre de Polaris.')
                         if job and job['tipo']=='ALTA' and self.alta is not None:
                             self.alta.liberar()
                     except Exception as close_exc:
-                        self._manual_pause=True
-                        self.store.pause('Polaris no confirmó el cierre. Revisar sesión antes de continuar.')
+                        self.store.esperar_pantalla()
                         registrar(self.base,'POLARIS: cierre','ERROR',str(close_exc),error=type(close_exc).__name__)
                         self.log('No se pudo cerrar Polaris al terminar la solicitud: '+str(close_exc))
             finally:
@@ -456,10 +474,6 @@ class ColaOperaciones:
                     except Exception:self.log('Revisa la preparación de alta retirada antes de reanudar.')
                 trabajo_actual.reset(ctx)
                 self._consumer.release()
-                # Despierta inmediatamente el consumidor: una revisión individual
-                # no debe frenar solicitudes distintas que ya estén en cola.
-                try:self._wake.set()
-                except Exception:pass
 
     def aceptar_alta(self,ident,*,autorizado,inexistencia_revisada):
         if not autorizado or not inexistencia_revisada:raise ColaError('Falta autorización del operador y revisión de que el RFC no existe.')

@@ -193,6 +193,9 @@ def estado_publico(job):
         'PRUEBA_CERRADA': 'Prueba cerrada. No se emitió una factura por este trámite.',
         'ESPERANDO_DATOS': 'El personal necesita revisar o completar los datos. Continúa por WhatsApp con tu solicitud.',
     }
+    if job['tipo']=='ALTA':
+        messages['REVISION_REQUERIDA']='No se confirmó el alta. Conserva tu referencia y consulta a ARY antes de repetir el registro.'
+        messages['REVISION_CERRADA']='La revisión de tu alta terminó. Consulta el resultado con ARY usando tu referencia.'
     respuesta = {
         'referencia': tracking(job['id']), 'tipo': job['tipo'], 'estado': state,
         'modo_seguro': bool(job['seguro']),

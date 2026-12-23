@@ -85,6 +85,7 @@ class AltaClientes:
         self.diario=diario if diario is not None else DiarioAltas(bot.base)
         self.reloj=reloj
         self.pendiente=None
+        self._borrador_cola=None
         self.progreso=progreso
 
     def _paso(self,mensaje):
@@ -107,6 +108,7 @@ class AltaClientes:
         with self._exclusive():
             if self.pendiente:
                 raise AltaClienteError('Ya hay una preparación pendiente. Revísala antes de iniciar otra.')
+            self._borrador_cola=None
             self.diario.revisar(sol)
             self._paso('ALTA EFECTIVO 1/7: preparando Polaris y verificando la estación. No se presionará Aceptar.')
             main=self.bot.ensure_ready()
@@ -125,6 +127,11 @@ class AltaClientes:
                     or (blank.get('numero') is not None and blank['numero'].strip())):
                 raise AltaClienteError('Nuevo no dejó los campos vacíos; no se escribe encima de otro cliente.')
             self.ui.exigir_nuevo(main,form)
+            # Registrar la propiedad del borrador sólo después de comprobar
+            # Nuevo y el formulario en blanco. No adoptar capturas del operador.
+            from .auditoria import trabajo_actual
+            if trabajo_actual.get():
+                self._borrador_cola=(trabajo_actual.get(),sol,main,form,self.bot._pid(main))
             if sol.codigo_postal:
                 self._paso('ALTA EFECTIVO 4/7: capturando RFC, nombre y código postal declarados.')
                 self.ui.escribir(main,form,'rfc',sol.rfc)
@@ -222,6 +229,7 @@ class AltaClientes:
                 raise AltaClienteError('Se activó MODO SEGURO durante la revisión. No se pulsa Aceptar.')
             # Si falla la escritura LOCAL, no se pulsa Aceptar.
             self.diario.registrar(sol,'ACEPTAR_PENDIENTE_DE_VERIFICAR')
+            self._borrador_cola=None
             self.pendiente=None   # nunca reintentar automáticamente tras el clic
             self.bot.log('ALTA REAL AUTORIZADA: pulsando Aceptar una sola vez en Clientes de Efectivo.')
             self.bot.etapa_alerta='ALTA: Aceptar solicitado / verificación de guardado'
@@ -231,9 +239,31 @@ class AltaClientes:
             self.bot.log('ALTA: Polaris muestra número de cliente y terminó la edición. No se abrió facturación.')
             return {'estado':'ALTA_CONFIRMADA_EN_PANTALLA','numero_cliente':number}
 
+    def cancelar_borrador_fallido(self,ident):
+        """Descartar exclusivamente un alta nueva de este trabajo, antes de Aceptar."""
+        with self._exclusive():
+            borrador=self._borrador_cola
+            if not borrador or borrador[0]!=ident:return False
+            _,sol,main,form,pid=borrador
+            self._borrador_cola=None
+            if not pid:return False
+            self.diario.revisar(sol)
+            self.ui.verificar_contexto(main,form,sol.estacion,pid)
+            self.ui.exigir_nuevo(main,form)
+            vals=self.ui.snapshot(main,form)
+            if (normalizar_campo('rfc',vals.get('rfc',''))!=sol.rfc
+                    or vals.get('numero') or vals.get('correo','').strip() not in ('',sol.correo)
+                    or vals.get('idcif','').strip() not in ('',sol.idcif)):
+                return False
+            if self.ui.cancelar_nuevo(main,form) is not True:return False
+            self.pendiente=None
+            return True
+
     def liberar(self):
         # Solo descarta la autorización en memoria. No cancela/cierra ni responde diálogos de Polaris.
-        with self._exclusive(): self.pendiente=None
+        with self._exclusive():
+            self.pendiente=None
+            self._borrador_cola=None
 
 
 class PantallaAlta:
@@ -1356,6 +1386,24 @@ class PantallaAlta:
 
     def validar_aceptar(self,main,form):
         self._button(main,form,'Aceptar',self.ACEPTAR,critical=True)
+
+    def cancelar_nuevo(self,main,form):
+        # No responder diálogos ni enviar Escape al formulario. Sólo el
+        # botón identificado por nombre y con la edición nueva comprobada.
+        if self._form(main)!=form:return False
+        self.exigir_nuevo(main,form)
+        xy=self._button(main,form,'Cancelar',None,critical=True)
+        pmod.pyautogui.click(*xy)
+        for _ in range(8):
+            time.sleep(.2)
+            if not self.bot._window_exists_visible(form):
+                return self.bot.pantalla_libre_para_nueva_solicitud() is True
+            modo=self._mode_text(main,form)
+            aceptar=self._find_button(form,'Aceptar')
+            if ('BROWSERECORD' in modo or self._new_enabled(form)) and (
+                    aceptar and not self.wg.IsWindowEnabled(aceptar)):
+                return True
+        return False
 
     def aceptar(self,main,form):
         xy=self._button(main,form,'Aceptar',self.ACEPTAR,critical=True)
