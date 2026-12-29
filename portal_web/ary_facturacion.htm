@@ -4035,7 +4035,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
   const PHONE_LINK = 'tel:+528711651404';
 
   const PROGRESS = {
-    EN_COLA:{pct:18,title:'Solicitud recibida',msg:'Tu solicitud está en espera para ser atendida.'},
+    EN_COLA:{pct:18,title:'Solicitud recibida',msg:'Estamos esperando disponibilidad para atender tu solicitud. Si no se puede iniciar, podrás volver a intentarlo.'},
     EJECUTANDO:{pct:68,title:'Generando tu factura…',msg:'Estamos procesando tu solicitud. No cierres esta página.'},
     PREPARADA_FACTURA:{pct:82,title:'Prueba preparada',msg:'La prueba quedó preparada sin emitir una factura.',warning:true},
     PREPARADA_ALTA:{pct:82,title:'Alta preparada',msg:'Tu alta está preparada y pendiente de confirmación.'},
@@ -4070,9 +4070,12 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
         : data.codigo_cliente==='VERIFICACION_FISCAL_PENDIENTE' ? 'Verificación fiscal pendiente' : 'Alta fiscal incompleta';
       state.msg=data.mensaje;state.error=true;
     }
+    const noAtendida = data.codigo_cliente === 'SOLICITUD_NO_ATENDIDA';
+    if(noAtendida){state.title='No se pudo iniciar';state.msg=data.mensaje;state.error=true;}
+    $('newRequest').textContent = state.error ? 'Intentar nuevamente / nuevo trámite' : 'Iniciar un trámite diferente';
     const card=$('progressCard'), bar=$('progressBar'), track=$('progressTrack'), result=$('finalResult');
     $('progressTitle').textContent=state.title;
-    $('progressPercent').textContent=state.pct+'%';
+    $('progressPercent').textContent=TERMINAL.has(data.estado)?state.pct+'%':'En curso';
     $('progressMessage').textContent=state.msg;
     bar.style.width=state.pct+'%';
     track.setAttribute('aria-valuenow',String(state.pct));
@@ -4089,7 +4092,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
       result.append(strong,txt);
     } else if(data.tipo==='FACTURA' && state.error) {
       result.classList.add('error'); result.hidden=false;
-      const strong=document.createElement('strong'); strong.textContent=['CLIENTE_SIN_REGIMEN','CLIENTE_NO_REGISTRADO','VERIFICACION_FISCAL_PENDIENTE'].includes(data.codigo_cliente) ? data.mensaje : 'Error al facturar.';
+      const strong=document.createElement('strong'); strong.textContent=['CLIENTE_SIN_REGIMEN','CLIENTE_NO_REGISTRADO','VERIFICACION_FISCAL_PENDIENTE','SOLICITUD_NO_ATENDIDA'].includes(data.codigo_cliente) ? data.mensaje : 'Error al facturar.';
       const txt=document.createTextNode(' Comuníquese con ARY al ');
       const link=document.createElement('a'); link.href=PHONE_LINK; link.textContent=PHONE_DISPLAY;
       result.append(strong,txt,link,document.createTextNode('.'));
@@ -4105,7 +4108,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
   function renderReceipt(data) {
     $('tabs').hidden=true; $('panel-factura').hidden=true; $('panel-alta').hidden=true; $('receipt').hidden=false;
     $('receiptRef').textContent=data.referencia;
-    $('receiptState').textContent=data.estado.replaceAll('_',' ');
+    $('receiptState').textContent=data.estado==='EN_COLA'?'RECIBIDA':data.estado==='EJECUTANDO'?'PROCESANDO':data.estado.replaceAll('_',' ');
     $('receiptSafe').hidden=!data.modo_seguro;
     const state=PROGRESS[data.estado];
     $('receiptMessage').textContent=(data.codigo_cliente || data.tipo==='ALTA') ? data.mensaje : state ? state.msg : data.mensaje;
@@ -4157,7 +4160,7 @@ input[type="date"].control::-webkit-calendar-picker-indicator {
 
 
 
-    if(!window.confirm('Conserva tu referencia. No vuelvas a enviar el mismo ticket o la misma alta pendiente. ¿Iniciar un trámite diferente?')) return;
+    if(!window.confirm('Conserva tu referencia. Si el trámite falló, puedes volver a intentarlo. Si aún está en curso, espera su resultado antes de enviar el mismo ticket. ¿Continuar?')) return;
 
 
 

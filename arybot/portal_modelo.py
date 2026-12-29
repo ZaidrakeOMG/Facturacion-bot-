@@ -173,14 +173,16 @@ def estado_publico(job):
     para que el usuario continúe por WhatsApp. Nunca PDF, idCIF ni errores internos.
     """
     state = job['estado']
-    codigo = (job.get('resultado') or {}).get('codigo_cliente', '')
+    resultado = job.get('resultado') or {}
+    codigo = resultado.get('codigo_cliente', '')
+    no_atendida = state == 'REVISION_REQUERIDA' and resultado.get('resultado') == 'NO_ATENDIDA'
     es_revision_cliente = (job['tipo'] == 'FACTURA' and state in ('REVISION_REQUERIDA', 'REVISION_CERRADA'))
     sin_regimen = es_revision_cliente and codigo == CODIGO_SIN_REGIMEN
     no_registrado = es_revision_cliente and codigo == CODIGO_NO_REGISTRADO
     verificacion = es_revision_cliente and codigo == CODIGO_VERIFICACION_FISCAL
     rfc_duplicado = job['tipo']=='ALTA' and state=='REVISION_REQUERIDA' and codigo==CODIGO_RFC_DUPLICADO
     messages = {
-        'EN_COLA': 'Solicitud recibida y registrada en la cola de atención.',
+        'EN_COLA': 'Solicitud recibida. Se atenderá automáticamente cuando esté disponible el sistema.',
         'EJECUTANDO': 'El bot está atendiendo tu solicitud.',
         'PREPARADA_FACTURA': 'Prueba preparada sin emitir factura. Requiere revisión del operador.',
         'PREPARADA_ALTA': 'Datos preparados. El personal debe revisar y confirmar el alta.',
@@ -188,25 +190,31 @@ def estado_publico(job):
         'ALTA_CONFIRMADA': 'Alta confirmada en el sistema. Este trámite no genera una factura.',
         'ENVIO_SOLICITADO': 'Se solicitó el envío de XML y PDF al correo indicado. No se ha verificado su recepción.',
         'YA_FACTURADO': 'El folio ya aparece procesado/facturado. No se volvió a timbrar; se envió un aviso al correo indicado.',
-        'REVISION_REQUERIDA': 'La solicitud requiere revisión. Continúa por WhatsApp con los datos capturados; antes de emitir otra factura se debe comprobar si este ticket ya fue timbrado.',
-        'REVISION_CERRADA': 'La revisión quedó cerrada. Continúa por WhatsApp para aclaraciones; no repitas el timbrado sin comprobar el resultado anterior.',
+        'REVISION_REQUERIDA': 'No se completó la solicitud. Puedes revisar tus datos y realizar otro intento desde el portal; Polaris verificará el folio.',
+        'REVISION_CERRADA': 'La revisión quedó cerrada. Puedes realizar un nuevo intento desde el portal; Polaris verificará el folio.',
         'CANCELADA': 'Solicitud retirada de la cola por el personal.',
         'PRUEBA_CERRADA': 'Prueba cerrada. No se emitió una factura por este trámite.',
         'ESPERANDO_DATOS': 'El personal necesita revisar o completar los datos. Continúa por WhatsApp con tu solicitud.',
     }
+    if es_revision_cliente and job.get('riesgo_cfdi'):
+        messages[state] = ('No se confirmó el resultado de este intento. Puedes volver a presentar '
+                           'el ticket desde el portal; Polaris comprobará si ya fue facturado. '
+                           'Si necesitas el CFDI anterior, consulta a ARY.')
     if job['tipo']=='ALTA':
-        messages['REVISION_REQUERIDA']='No se confirmó el alta. Conserva tu referencia y consulta a ARY antes de repetir el registro.'
+        messages['REVISION_REQUERIDA']='No se confirmó el alta. Revisa tus datos y vuelve a intentarlo; Polaris comprobará el registro.'
         if rfc_duplicado:
             messages['REVISION_REQUERIDA']='Ya existe un cliente con ese RFC en la estación seleccionada. No se creó otro registro. Si necesitas actualizar tus datos, consulta a ARY.'
         messages['REVISION_CERRADA']='La revisión de tu alta terminó. Consulta el resultado con ARY usando tu referencia.'
     respuesta = {
         'referencia': tracking(job['id']), 'tipo': job['tipo'], 'estado': state,
         'modo_seguro': bool(job['seguro']),
-        'mensaje': (MENSAJE_SIN_REGIMEN if sin_regimen else
+        'mensaje': ('No se pudo iniciar esta solicitud dentro del tiempo de espera. '
+                    'Puedes volver a enviarla; esta solicitud no realizó ninguna operación en Polaris.'
+                    if no_atendida else MENSAJE_SIN_REGIMEN if sin_regimen else
                     MENSAJE_NO_REGISTRADO if no_registrado else
                     MENSAJE_VERIFICACION_FISCAL if verificacion else
                     messages.get(state, 'Consulta el resultado con el área de facturación.')),
-        'codigo_cliente': (CODIGO_RFC_DUPLICADO if rfc_duplicado else
+        'codigo_cliente': ('SOLICITUD_NO_ATENDIDA' if no_atendida else CODIGO_RFC_DUPLICADO if rfc_duplicado else
                            CODIGO_SIN_REGIMEN if sin_regimen else
                            CODIGO_NO_REGISTRADO if no_registrado else
                            CODIGO_VERIFICACION_FISCAL if verificacion else ''),

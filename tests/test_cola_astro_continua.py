@@ -198,6 +198,23 @@ class ColaAstro(TestCase):
         self.assertEqual(q.store.get(otra['id'])['estado'],'ENVIO_SOLICITADO')
         self.bot.invoice.assert_called_once()
 
+    def test_espera_web_vencida_y_nuevo_intento_desde_http(self):
+        self.q.pausar()
+        payload = alta('E')
+        primero = self.http('/solicitudes',payload,41,201)
+        job = self.q.store.list()[0]
+        with self.q.store.connect(True) as conn:
+            conn.execute("UPDATE trabajos SET creado=0 WHERE id=?",(job['id'],))
+        estado = self.http('/estado',{'seguimiento':primero['seguimiento']})
+        self.assertEqual(estado['estado'],'REVISION_REQUERIDA')
+        self.assertEqual(estado['codigo_cliente'],'SOLICITUD_NO_ATENDIDA')
+        nuevo = self.http('/solicitudes',payload,42,201)
+        self.assertNotEqual(nuevo['referencia'],primero['referencia'])
+        self.q.iniciar_cola()
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.estado(nuevo),'ALTA_CONFIRMADA')
+        self.assertEqual(self.estado(primero),'REVISION_REQUERIDA')
+
     def test_pausa_explicita_permite_recepcion_pero_no_procesa(self):
         self.q.pausar()
         recibo=self.http('/solicitudes',alta('D'),code=201)

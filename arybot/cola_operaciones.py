@@ -255,7 +255,16 @@ class ColaOperaciones:
     @property
     def ocupada(self):return self._consumer.locked() or bool(self.store.status()['activa'])
 
+    def expirar_espera_web(self):
+        """Expirar esperas sin detener ni repetir una operación activa."""
+        for job in self.store.expirar_espera_web():
+            self._notice(job,'revision')
+            self._changed(job['id'])
+            self.log('Solicitud web ARY-'+job['id'][:12].upper()+
+                     ' no atendida a tiempo. El cliente puede enviar un nuevo intento.')
+
     def ejecutar_una(self):
+        self.expirar_espera_web()
         if self._operator_pause or self._stop.is_set():return False
         self._reactivar_automaticamente_tras_migracion()
         if not self._consumer.acquire(blocking=False):return False

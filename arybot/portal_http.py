@@ -304,6 +304,9 @@ class PortalWSGI:
             token = self._read_token('tracking', body.get('seguimiento', ''), TRACKING_LIFETIME)
             if not token or not re.fullmatch('[0-9a-f]{32}', str(token.get('id', ''))):
                 raise HttpError(404, 'El seguimiento no es válido o venció.')
+            # Si el consumidor está ocupado, el seguimiento también puede
+            # finalizar una espera vencida sin interferir con su trabajo activo.
+            self.cola.expirar_espera_web()
             job = self.cola.store.get(token['id'])
             if not job or job['origen'] != 'Portal web':
                 raise HttpError(404, 'Seguimiento no disponible.')
@@ -321,6 +324,7 @@ class PortalWSGI:
         )
         source_id = 'web:' + self._mac('request', session['sid'] + ':' + request_id)
         with self.lock:
+            self.cola.expirar_espera_web()
             # Reenvíos de trabajos vigentes usan la MISMA referencia; no crean
             # una segunda solicitud mientras la primera está en proceso.
             old = self.cola.store.source(source_id)

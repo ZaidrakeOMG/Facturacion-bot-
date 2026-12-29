@@ -9,6 +9,8 @@ import unicodedata
 import uuid
 from .cola_modelo import BLOQUEAN_CLAVE, BLOQUEAN_CLAVE_ALTA, ESTADOS_REVISION, SolicitudDuplicada, ColaError
 
+MAX_ESPERA_WEB_SEGUNDOS = 10 * 60
+
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS trabajos (
  id TEXT PRIMARY KEY, fuente_id TEXT UNIQUE, clave TEXT, tipo TEXT NOT NULL,
@@ -204,7 +206,13 @@ class ColaLocal:
             if source_id:
                 old=c.execute('SELECT * FROM trabajos WHERE fuente_id=?',(source_id,)).fetchone()
                 if old:return self.unpack(old),False
-            if clave:
+            # El portal puede presentar un intento NUEVO aunque el folio tenga
+            # antecedentes locales. La exclusión de claim() y el control de
+            # Polaris al agregar el folio siguen intactos. fuente_id conserva
+            # la idempotencia HTTP; no se reactiva ni borra el intento anterior.
+            intento_web = (source == 'Portal web' and isinstance(source_id, str)
+                           and source_id.startswith('web:'))
+            if clave and not intento_web:
                 # Una revisión ARCHIVADA es historial, no una solicitud activa.
                 # No retener indefinidamente una factura nueva por riesgo_cfdi
                 # de un trabajo anterior ya retirado de la pantalla. Polaris
@@ -237,6 +245,27 @@ class ColaLocal:
             c.execute('INSERT INTO trabajos(id,fuente_id,clave,tipo,origen,seguro,estado,datos,correo,motivo,creado,actualizado,minutos) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                       (ident,source_id,clave,kind,source,int(safe),state,json.dumps(data,ensure_ascii=False),correo,reason,now,now,int(minutes)))
         return self.get(ident),True
+
+    def expirar_espera_web(self, *, now=None):
+        """Cerrar sólo solicitudes web que nunca empezaron y agotaron su espera.
+
+        La transición y claim() usan BEGIN IMMEDIATE; una operación en ejecución
+        nunca es cancelada ni convertida en un falso fallo de timbrado.
+        """
+        now = time.time() if now is None else now
+        reason = ('No se inició en el tiempo máximo de espera. No se realizó '
+                  'ninguna operación en Polaris para esta solicitud.')
+        result = json.dumps({'resultado': 'NO_ATENDIDA'}, ensure_ascii=False)
+        with self.connect(True) as c:
+            ids = [row[0] for row in c.execute(
+                """SELECT id FROM trabajos WHERE origen='Portal web'
+                   AND estado='EN_COLA' AND archivado=0 AND iniciado IS NULL
+                   AND creado<=? ORDER BY creado,id""", (now-MAX_ESPERA_WEB_SEGUNDOS,))]
+            for ident in ids:
+                c.execute("""UPDATE trabajos SET estado='REVISION_REQUERIDA',
+                             motivo=?,resultado=?,actualizado=?,terminado=?
+                             WHERE id=?""", (reason,result,now,now,ident))
+        return [self.get(ident) for ident in ids]
 
     def resume(self, *, polaris_comprobado=False):
         with self.connect(True) as c:
