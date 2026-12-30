@@ -620,6 +620,25 @@ def _zona_numero_bajo_barras(imagen):
             if y - inicio >= max(12, round(h * 0.035)):
                 bandas.append((inicio, y))
             inicio = None
+    # Una línea de texto por puntos también presenta muchos cambios
+    # blanco/negro. Las barras conservan su patrón vertical entre filas.
+    def banda_consistente(banda):
+        a, b = banda
+        centro = (a + b) // 2
+        referencia = {x for x in range(w) if pix[x, centro] < 110}
+        concordantes = 0
+        for fraccion in (.15, .30, .70, .85):
+            y = a + round((b - a - 1) * fraccion)
+            fila = {x for x in range(w) if pix[x, y] < 110}
+            margen = min(45, round(abs(y - centro) * .3) + 2)
+            for delta in range(-margen, margen + 1):
+                movida = {x + delta for x in fila}
+                union = len(referencia | movida)
+                if union and len(referencia & movida) / union >= .60:
+                    concordantes += 1
+                    break
+        return concordantes >= 3
+    bandas = [banda for banda in bandas if banda_consistente(banda)]
     if not bandas:
         return None
     a, b = max(bandas, key=lambda z: z[1] - z[0])
@@ -748,7 +767,18 @@ def _folio_ocr_impreso(imagen) -> str | None:
         raise FotoTicketError('Se leyeron folios distintos. Toma otra foto de un solo ticket, enfocando FOLIO.')
     if len(votos) == 1 and max(votos.values()) >= 2:
         return next(iter(votos))
-    return None
+    # La impresión por puntos puede romper cada cifra en pequeños trazos.
+    from .ocr_folio_matricial import (leer_folio_matricial, FolioMatricialAmbiguo,
+                                      ReimpresionMatricial)
+    try:
+        candidato = leer_folio_matricial(imagen, pytesseract, _es_reimpresion)
+    except ReimpresionMatricial:
+        raise FotoTicketError('Este ticket indica REIMPRESIÓN. Envía el ticket original.') from None
+    except FolioMatricialAmbiguo:
+        raise FotoTicketError('No se confirmó el folio. Toma otra foto nítida de FOLIO.') from None
+    if candidato and votos and candidato not in votos:
+        raise FotoTicketError('Se leyeron folios distintos. Toma otra foto de un solo ticket, enfocando FOLIO.')
+    return candidato
 
 
 def _folio_vision_bajo_barras(imagen):
