@@ -129,8 +129,8 @@ class ColaLocal:
         cls._set(c,'pausada','1')
         cls._set(c,'motivo_pausa','Esperando que Polaris quede libre. Continuación automática.')
 
-    def esperar_pantalla(self):
-        with self.connect(True) as c:self._esperar_pantalla(c)
+    def esperar_pantalla(self,ident=''):
+        with self.connect(True) as c:self._esperar_pantalla(c,ident)
 
     def pause_if_idle(self):
         """Reserva la pantalla para un diálogo local sin carrera contra claim()."""
@@ -170,7 +170,7 @@ class ColaLocal:
                     c.execute("UPDATE trabajos SET estado='REVISION_CERRADA',motivo=?,resultado=?,riesgo_cfdi=?,actualizado=?,terminado=? WHERE id=?",
                               (motivo,
                                json.dumps(result,ensure_ascii=False),riesgo,now,now,r['id']))
-                    self._set(c,'pendiente_comprobar_polaris','1')
+                    self._esperar_pantalla(c,r['id'])
                     block=c.execute("SELECT valor FROM ajustes WHERE clave='bloqueo'").fetchone()
                     if block and block[0]==r['id']: self._set(c,'bloqueo','')
                 else:
@@ -178,7 +178,7 @@ class ColaLocal:
                                (r['estado']=='EJECUTANDO' and r['tipo']=='FACTURA' and not r['seguro']))
                     c.execute("UPDATE trabajos SET estado='REVISION_REQUERIDA',motivo=?,riesgo_cfdi=?,actualizado=?,terminado=? WHERE id=?",
                               ('La aplicación se cerró con una operación o captura pendiente. Verifique Polaris; no se reintenta.',riesgo,now,now,r['id']))
-                    self._esperar_pantalla(c)
+                    self._esperar_pantalla(c,r['id'])
             c.execute("UPDATE avisos SET estado='ENVIO_INCIERTO',detalle=?,actualizado=? WHERE estado='ENVIANDO'",
                       ('El programa se cerró durante un envío. Revisar Enviados antes de reenviar.',now))
             # Migrar los bloqueos permanentes de versiones anteriores. La
@@ -194,7 +194,8 @@ class ColaLocal:
                 c.execute("UPDATE trabajos SET riesgo_cfdi=1 WHERE id=? AND tipo='FACTURA' AND seguro=0",
                           (reserved,))
             if pending or (comprobar and comprobar[0]=='1'):
-                self._esperar_pantalla(c,reserved if pending else '')
+                anterior=c.execute("SELECT valor FROM ajustes WHERE clave='comprobacion_id'").fetchone()
+                self._esperar_pantalla(c,reserved if pending else (anterior[0] if anterior else ''))
             else:
                 self._set(c,'pausada','0')
                 self._set(c,'motivo_pausa','')

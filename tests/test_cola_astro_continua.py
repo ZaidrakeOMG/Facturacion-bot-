@@ -445,3 +445,163 @@ class ColaAstro(TestCase):
         self.assertTrue(self.q.ejecutar_una())
         self.alta.registrar.assert_called_once()
         self.assertEqual(self.q.store.get(dos['id'])['estado'],'ENVIO_SOLICITADO')
+
+    def test_alta_incierta_cierra_consulta_sin_esperar_otra_solicitud(self):
+        def fallo(*args,**kwargs):
+            self.bot.etapa_alerta='ALTA: Aceptar solicitado / verificación de guardado'
+            raise AltaClienteError('Número no confirmado')
+        self.alta.registrar.side_effect=fallo
+        self.bot.pantalla_libre_para_nueva_solicitud.return_value=False
+        a=self.http('/solicitudes',alta('A'),1,201)
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        self.assertTrue(self.q.store.status()['pausada'])
+        def cerrar_consulta():
+            self.bot.pantalla_libre_para_nueva_solicitud.return_value=True
+            return True
+        self.bot.cerrar_consulta_clientes_si_segura.side_effect=cerrar_consulta
+        self.assertFalse(self.q.ejecutar_una())  # Sin otra petición, también limpia.
+        self.assertFalse(self.q.store.status()['pausada'])
+        self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        dos,_=self.q.encolar_factura(factura(125),safe=False)
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.q.store.get(dos['id'])['estado'],'ENVIO_SOLICITADO')
+        self.alta.registrar.assert_called_once()
+
+    def test_reinicio_recupera_consulta_de_alta_anterior(self):
+        def fallo(*args,**kwargs):
+            self.bot.etapa_alerta='ALTA EFECTIVO 2/7: abriendo Clientes de Efectivo.'
+            raise AltaClienteError('RFC ya visible')
+        self.alta.registrar.side_effect=fallo
+        self.bot.pantalla_libre_para_nueva_solicitud.return_value=False
+        a=self.http('/solicitudes',alta('A'),1,201)
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        def cerrar_consulta():
+            self.bot.pantalla_libre_para_nueva_solicitud.return_value=True
+            return True
+        self.bot.cerrar_consulta_clientes_si_segura.side_effect=cerrar_consulta
+        reiniciada=ColaOperaciones(self.base,self.cfg,self.bot,Mock(),alta=self.alta,avisos=Mock())
+        self.addCleanup(reiniciada.detener)
+        self.assertFalse(reiniciada.ejecutar_una())
+        self.assertFalse(reiniciada.store.status()['pausada'])
+        self.assertEqual(self.estado(a),'REVISION_REQUERIDA')
+        self.alta.registrar.assert_called_once()
+
+    def test_error_fiscal_no_acciona_cierre_de_clientes(self):
+        self.bot.invoice.side_effect=RuntimeError('Timbrado incierto')
+        self.bot.etapa_alerta='TIMBRADO: comprobación'
+        self.bot.pantalla_libre_para_nueva_solicitud.return_value=False
+        uno,_=self.q.encolar_factura(factura(130),safe=False)
+        dos,_=self.q.encolar_factura(factura(131),safe=False)
+        self.assertTrue(self.q.ejecutar_una())
+        self.assertFalse(self.q.ejecutar_una())
+        self.bot.cerrar_consulta_clientes_si_segura.assert_not_called()
+        self.assertEqual(self.q.store.get(uno['id'])['estado'],'REVISION_REQUERIDA')
+        self.assertEqual(self.q.store.get(dos['id'])['estado'],'EN_COLA')
+
+
+class CierreConsultaClientes(TestCase):
+    def setUp(self):
+        self.bot=Mock(pcfg={'ventana_principal_regex':'Polaris'},_lock=threading.Lock())
+        self.bot._find_title.return_value=10
+        self.bot._invoice_window.return_value=None
+        self.bot._pid_window.return_value=100
+        self.bot._has_unsaved_prompt.return_value=None
+        self.bot._window_exists_visible.side_effect=lambda h:h in self.visible
+        self.visible={10,20,21,22,23,24,25}
+        self.popups=[(0,0,20,'Clientes de Efectivo','TForm',None)]
+        self.bot._popup_candidates.side_effect=lambda main:list(self.popups)
+        self.bot._cleanup_windows.side_effect=lambda main:list(self.visible)
+        self.bot._cleanup_form_kind.side_effect=lambda main,h: (True,'Clientes de Efectivo','TForm',None,True,False) if h==20 else None
+        self.bot.cerrar_polaris_tras_solicitud.return_value=True
+        self.ui=Mock()
+        self.ui._form.return_value=20
+        self.ui._mode_text.return_value='BROWSERECORD'
+        self.ui._find_button.side_effect=lambda form,name:{'Aceptar':21,'Cancelar':22,'Cerrar':23,'Nuevo':24,'Editar':25}[name]
+        self.win=Mock()
+        self.enabled={10,20,23,24,25}
+        self.win.IsWindowEnabled.side_effect=lambda h:h in self.enabled
+        def post(h,msg,*args):
+            if h==23 and msg==0xF5:
+                self.visible.discard(20)
+                self.popups.clear()
+        self.win.PostMessage.side_effect=post
+        for target,value in [('arybot.alta_clientes.PantallaAlta',Mock(return_value=self.ui)),
+                             ('arybot.polaris.win32gui',self.win)]:
+            p=patch(target,value,create=True)
+            p.start();self.addCleanup(p.stop)
+
+    def cerrar(self):
+        # Sin mecanismo de cierre, la consulta no se libera (regresión original).
+        metodo=getattr(PolarisBot,'cerrar_consulta_clientes_si_segura',None)
+        return metodo(self.bot) if metodo else False
+
+    def test_consulta_cierra_boton_exacto_y_sesion_validada(self):
+        self.assertTrue(self.cerrar())
+        self.assertNotIn(20,self.visible)
+        self.win.PostMessage.assert_called_once_with(23,0xF5,0,0)
+        self.bot.cerrar_polaris_tras_solicitud.assert_called_once_with('CONSULTA DE CLIENTES',objetivo=(10,100))
+
+    def test_consulta_sin_barra_legible_con_botones_de_consulta(self):
+        self.ui._mode_text.return_value=''
+        self.assertTrue(self.cerrar())
+        self.win.PostMessage.assert_called_once_with(23,0xF5,0,0)
+
+    def test_modo_ilegible_sin_nuevo_habilitado_no_se_cierra(self):
+        self.ui._mode_text.return_value=''
+        self.enabled.discard(24)
+        self.assertFalse(self.cerrar())
+        self.win.PostMessage.assert_not_called()
+
+    def test_cerrar_boton_sin_respuesta_usa_cierre_normal_de_formulario(self):
+        def post(h,msg,*args):
+            if h==20 and msg==0x10:
+                self.visible.discard(20)
+                self.popups.clear()
+        self.win.PostMessage.side_effect=post
+        with patch('arybot.polaris.time.sleep'):
+            self.assertTrue(self.cerrar())
+        self.assertEqual([c.args for c in self.win.PostMessage.call_args_list],
+                         [(23,0xF5,0,0),(20,0x10,0,0)])
+
+    def test_edicion_no_se_cierra(self):
+        self.ui._mode_text.return_value='EDITRECORD'
+        self.enabled.add(21)
+        self.assertFalse(self.cerrar())
+        self.win.PostMessage.assert_not_called()
+        self.bot.cerrar_polaris_tras_solicitud.assert_not_called()
+
+    def test_consulta_con_aceptar_habilitado_no_se_cierra(self):
+        self.enabled.add(21)
+        self.assertFalse(self.cerrar())
+        self.win.PostMessage.assert_not_called()
+
+    def test_consulta_con_cancelar_habilitado_no_se_cierra(self):
+        self.enabled.add(22)
+        self.assertFalse(self.cerrar())
+        self.win.PostMessage.assert_not_called()
+
+    def test_consulta_con_aviso_no_se_cierra(self):
+        self.bot._has_unsaved_prompt.return_value=30
+        self.assertFalse(self.cerrar())
+        self.win.PostMessage.assert_not_called()
+
+    def test_consulta_con_factura_abierta_no_se_cierra(self):
+        self.bot._invoice_window.return_value=30
+        self.assertFalse(self.cerrar())
+        self.win.PostMessage.assert_not_called()
+
+    def test_consulta_de_otro_proceso_no_se_cierra(self):
+        self.bot._pid_window.side_effect=lambda h:200 if h==20 else 100
+        self.assertFalse(self.cerrar())
+        self.win.PostMessage.assert_not_called()
+
+    def test_no_cierra_polaris_si_aparece_un_aviso_al_cerrar_ficha(self):
+        def post(*args):
+            self.visible.discard(20)
+            self.popups.clear()
+            self.bot._has_unsaved_prompt.return_value=30
+        self.win.PostMessage.side_effect=post
+        self.assertFalse(self.cerrar())
+        self.bot.cerrar_polaris_tras_solicitud.assert_not_called()

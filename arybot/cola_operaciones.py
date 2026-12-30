@@ -49,27 +49,44 @@ class ColaOperaciones:
     def _reactivar_automaticamente_tras_migracion(self):
         """Continuar automáticamente tras una incidencia, cierre o migración.
 
-        Comprobar automáticamente las ventanas de Polaris en modo lectura;
-        no tocar la solicitud antigua ni intentar repetir su CFDI. Respetar
-        cualquier pausa manual y cualquier bloqueo de trabajos actuales.
+        Sólo limpiar Clientes de Efectivo si la incidencia corresponde a un
+        alta y se demuestra que la ficha está en consulta, sin edición.
+        No repetir el alta o CFDI, ni tocar capturas o avisos activos.
         """
-        if self._operator_pause or self._consumer.locked():
+        if self._operator_pause or self._stop.is_set() or not self._consumer.acquire(blocking=False):
             return False
+        try:
+            return self._comprobar_y_reactivar()
+        finally:
+            self._consumer.release()
+
+    def _comprobar_y_reactivar(self):
         if self.store.meta('pendiente_comprobar_polaris')!='1':
             return False
         state=self.store.status()
         if state.get('bloqueo') or state.get('activa'):
             return False
-        if not state['conteos'].get('EN_COLA'):
+        counts=state['conteos']
+        if any(counts.get(k) for k in ('PREPARADA_ALTA','PREPARADA_FACTURA','PRUEBA_PENDIENTE','ACEPTAR_ALTA')):
+            return False
+        anterior=self.store.get(self.store.meta('comprobacion_id') or '')
+        alta_anterior=bool(anterior and anterior['tipo']=='ALTA'
+                           and anterior['estado'] in ('REVISION_REQUERIDA','REVISION_CERRADA','ALTA_CONFIRMADA'))
+        if not counts.get('EN_COLA') and not alta_anterior:
             return False
         now=time.monotonic()
         if now-self._last_auto_probe<3.0:
             return False
         self._last_auto_probe=now
         libre=False
+        consulta_cerrada=False
         if self.polaris is not None:
             try:
                 libre=self.polaris.pantalla_libre_para_nueva_solicitud() is True
+                if not libre and alta_anterior and not self._operator_pause and not self._stop.is_set():
+                    consulta_cerrada=self.polaris.cerrar_consulta_clientes_si_segura() is True
+                    if consulta_cerrada:
+                        libre=self.polaris.pantalla_libre_para_nueva_solicitud() is True
             except Exception as exc:
                 if not self._auto_probe_reported:
                     self.log('No se pudo comprobar Polaris automáticamente: '+str(exc))
@@ -81,7 +98,7 @@ class ColaOperaciones:
             return False
         try:
             if self._operator_pause or self._stop.is_set():return False
-            if self.alta is not None and getattr(self.alta,'pendiente',None) is not None:
+            if self.alta is not None and (consulta_cerrada or getattr(self.alta,'pendiente',None) is not None):
                 self.alta.liberar()
             self.store.resume(polaris_comprobado=True)
         except ColaError as exc:
@@ -489,7 +506,7 @@ class ColaOperaciones:
                         if job and job['tipo']=='ALTA' and self.alta is not None:
                             self.alta.liberar()
                     except Exception as close_exc:
-                        self.store.esperar_pantalla()
+                        self.store.esperar_pantalla(job['id'] if job else '')
                         registrar(self.base,'POLARIS: cierre','ERROR',str(close_exc),error=type(close_exc).__name__)
                         self.log('No se pudo cerrar Polaris al terminar la solicitud: '+str(close_exc))
             finally:

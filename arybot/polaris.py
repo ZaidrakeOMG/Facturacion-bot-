@@ -1502,6 +1502,105 @@ class PolarisBot:
         self.log("SESION: Polaris cerrado. La próxima solicitud lo abrirá desde cero.")
         return True
 
+    def cerrar_consulta_clientes_si_segura(self):
+        """Cierra una ficha de Clientes de Efectivo en consulta tras un alta.
+
+        No presupone que el alta se guardó, ni pulsa Aceptar/Cancelar. Si
+        hay edición, CFDI, otro formulario o un aviso, conserva la pantalla.
+        """
+        from .alta_clientes import PantallaAlta
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            main=self._find_title(self.pcfg["ventana_principal_regex"])
+            if not main or self._invoice_window():
+                return False
+            self._validar_misma_sesion_windows(main)
+            pid=self._pid_window(main)
+            if not pid or pid==os.getpid() or self._has_unsaved_prompt(main):
+                return False
+            ui=PantallaAlta(self)
+            form=ui._form(main)
+            if not form:
+                return False
+
+            def verificar_consulta():
+                if (self._pid_window(main)!=pid or self._pid_window(form)!=pid
+                        or not self._window_exists_visible(form)
+                        or self._invoice_window() or self._has_unsaved_prompt(main)
+                        or not win32gui.IsWindowEnabled(form)):
+                    return None
+                if [row[2] for row in self._popup_candidates(main)]!=[form]:
+                    return None
+                # También excluir formularios independientes de dueño incierto.
+                if any(h!=form and self._cleanup_form_kind(main,h)
+                       for h in self._cleanup_windows(main)):
+                    return None
+                modo=ui._mode_text(main,form)
+                if 'INSERTRECORD' in modo or 'EDITRECORD' in modo:
+                    return None
+                aceptar=ui._find_button(form,'Aceptar')
+                cancelar=ui._find_button(form,'Cancelar')
+                cerrar=ui._find_button(form,'Cerrar')
+                if not (aceptar and cancelar and cerrar
+                        and len({aceptar,cancelar,cerrar})==3
+                        and all(self._pid_window(h)==pid for h in (aceptar,cancelar,cerrar))
+                        and not win32gui.IsWindowEnabled(aceptar)
+                        and not win32gui.IsWindowEnabled(cancelar)
+                        and win32gui.IsWindowEnabled(cerrar)):
+                    return None
+                if 'BROWSERECORD' not in modo:
+                    # La barra VCL puede no exponer texto a Windows. Sólo
+                    # suplir una lectura vacía con Nuevo y Editar habilitados,
+                    # además de Aceptar/Cancelar deshabilitados y Cerrar activo.
+                    if modo:
+                        return None
+                    nuevo=ui._find_button(form,'Nuevo')
+                    editar=ui._find_button(form,'Editar')
+                    if not (nuevo and editar and len({aceptar,cancelar,cerrar,nuevo,editar})==5
+                            and all(self._pid_window(h)==pid and win32gui.IsWindowEnabled(h)
+                                    for h in (nuevo,editar))):
+                        return None
+                return cerrar
+
+            cerrar=verificar_consulta()
+            if not cerrar:
+                return False
+            self.log("ALTA: ficha de consulta sin edición. Cerrando Clientes de Efectivo sin guardar ni modificar.")
+            win32gui.PostMessage(cerrar,0xF5,0,0)  # BM_CLICK sólo en Cerrar.
+            for _ in range(15):
+                if not self._window_exists_visible(form):
+                    break
+                if self._invoice_window() or self._has_unsaved_prompt(main):
+                    return False
+                time.sleep(.2)
+            if self._window_exists_visible(form):
+                # Si el botón no respondió, pedir el cierre normal del mismo
+                # formulario sólo después de confirmar de nuevo el modo consulta.
+                if not verificar_consulta():
+                    return False
+                win32gui.PostMessage(form,0x0010,0,0)  # WM_CLOSE del formulario.
+                for _ in range(10):
+                    if not self._window_exists_visible(form):
+                        break
+                    if self._invoice_window() or self._has_unsaved_prompt(main):
+                        return False
+                    time.sleep(.2)
+            if self._window_exists_visible(form):
+                return False
+            if not self._window_exists_visible(main):
+                return self.pantalla_libre_para_nueva_solicitud() is True
+            if (self._pid_window(main)!=pid or self._invoice_window()
+                    or self._popup_candidates(main) or self._has_unsaved_prompt(main)
+                    or any(self._cleanup_form_kind(main,h) for h in self._cleanup_windows(main))):
+                return False
+            return self.cerrar_polaris_tras_solicitud("CONSULTA DE CLIENTES",objetivo=(main,pid)) is True
+        except Exception as exc:
+            self.log("ALTA: no se pudo cerrar de forma segura la ficha de consulta: "+str(exc))
+            return False
+        finally:
+            self._lock.release()
+
     def pantalla_libre_para_nueva_solicitud(self):
         """Comprobación SOLO LECTURA para reanudar tras archivar historial.
 
