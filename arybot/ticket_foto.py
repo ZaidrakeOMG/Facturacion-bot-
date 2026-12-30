@@ -684,6 +684,73 @@ def _folio_ocr_bajo_barras(imagen) -> str | None:
     return None
 
 
+def _folios_impresos_estrictos(texto: str) -> set[str]:
+    """Sólo números enteros junto al rótulo FOLIO del ticket.
+
+    No reconstruir cifras confundidas con letras, unir fragmentos,
+    tomar otros números del recibo ni truncar un folio demasiado largo.
+    """
+    rotulo = (r'F[O0]L[I1][O0](?:[ \t]+DEL[ \t]+TICKET)?'
+              r'(?:[ \t]+(?:N[O0°]\.?|NUM(?:ERO)?\.?))?[ \t]*[:#-]?[ \t]*')
+    lineas = [linea.strip() for linea in _normalizar(texto).splitlines() if linea.strip()]
+    folios = set()
+    for i, linea in enumerate(lineas):
+        m = re.fullmatch(rotulo + r'([0-9]{6,20})(?:[ \t]+(?:FECHA|HORA|TURNO|'
+                         r'ESTACION|BOMBA|DISPENSARIO)\b.*)?', linea)
+        if m:
+            folios.add(m.group(1))
+        elif (re.fullmatch(rotulo, linea) and i + 1 < len(lineas)
+              and re.fullmatch(r'[0-9]{6,20}', lineas[i + 1])):
+            folios.add(lineas[i + 1])
+    return folios
+
+
+def _folio_ocr_impreso(imagen) -> str | None:
+    """Respaldo local para tickets sin barras: dos lecturas concordantes
+    del folio etiquetado, sin ninguna lectura numérica contradictoria.
+    """
+    from PIL import Image, ImageFilter, ImageOps
+    log = logging.getLogger(__name__)
+    try:
+        import pytesseract
+        from .ocr_ticket import find_tesseract
+        exe = find_tesseract()
+        if not exe:
+            return None
+        pytesseract.pytesseract.tesseract_cmd = exe
+    except (ImportError, OSError):
+        return None
+
+    gris = ImageOps.grayscale(imagen)
+    gris.thumbnail((2000, 2000), Image.Resampling.LANCZOS)
+    if max(gris.size) < 1000:
+        gris = gris.resize((gris.width * 2, gris.height * 2), Image.Resampling.LANCZOS)
+    contraste = ImageOps.autocontrast(gris).filter(ImageFilter.SHARPEN)
+    variantes = (
+        (gris, 6),
+        (contraste, 11),
+        (contraste.point(lambda v: 0 if v < 155 else 255), 6),
+    )
+    votos = Counter()
+    for fuente, modo in variantes:
+        try:
+            # FOLIO y los dígitos son legibles con el paquete inglés de
+            # Tesseract, que también se usa para leer debajo de las barras.
+            texto = pytesseract.image_to_string(
+                fuente, lang='eng', config=f'--psm {modo}', timeout=5)
+        except Exception as exc:
+            log.debug('OCR de folio impreso: %s', type(exc).__name__)
+            continue
+        if _es_reimpresion(texto):
+            raise FotoTicketError('Este ticket indica REIMPRESIÓN. Envía el ticket original.')
+        votos.update(_folios_impresos_estrictos(texto))
+    if len(votos) > 1:
+        raise FotoTicketError('Se leyeron folios distintos. Toma otra foto de un solo ticket, enfocando FOLIO.')
+    if len(votos) == 1 and max(votos.values()) >= 2:
+        return next(iter(votos))
+    return None
+
+
 def _folio_vision_bajo_barras(imagen):
     """Return candidate and independent local corroboration separately."""
     zona = _zona_numero_bajo_barras(imagen)
@@ -720,23 +787,24 @@ def _confirmar_vision(imagen, candidato):
 
 
 def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vision=False) -> dict[str, str]:
-    """Lee CODE39/CODE128 o el numero impreso bajo las barras mediante OCR.
+    """Lee CODE39/CODE128, los números bajo las barras o el FOLIO impreso.
 
-    La foto puede ser un recorte horizontal que incluya unicamente las
-    barras; conserva los ceros iniciales. El barcode NO acredita por si
+    Se conserva el modo codigo_barras del contrato web por compatibilidad.
+    La foto puede ser un recorte de barras o del rótulo FOLIO; conserva
+    los ceros iniciales. La lectura NO acredita por sí
     solo fecha, compra original ni ausencia de reimpresiones. Esos datos
     deben verificarse en el flujo de facturacion.
     """
     if (not isinstance(foto_base64, str) or not foto_base64
             or len(foto_base64) > MAX_FOTO_BYTES * 4 // 3 + 16):
         raise FotoTicketError(
-            'Toma una foto JPG, PNG o WEBP del codigo de barras (maximo 3 MB).')
+            'Toma una foto JPG, PNG o WEBP del código de barras o del FOLIO (máximo 3 MB).')
     try:
         datos = base64.b64decode(foto_base64, validate=True)
     except (ValueError, binascii.Error):
-        raise FotoTicketError('No se pudo abrir la foto del codigo de barras.') from None
+        raise FotoTicketError('No se pudo abrir la foto del ticket.') from None
     if not 1000 <= len(datos) <= MAX_FOTO_BYTES:
-        raise FotoTicketError('La foto del codigo de barras debe pesar menos de 3 MB.')
+        raise FotoTicketError('La foto del ticket debe pesar menos de 3 MB.')
     try:
         from PIL import Image, ImageOps
         with Image.open(io.BytesIO(datos)) as imagen:
@@ -749,12 +817,12 @@ def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vis
     except FotoTicketError:
         raise
     except Exception:
-        raise FotoTicketError('La foto del codigo de barras no se pudo abrir.') from None
+        raise FotoTicketError('La foto del ticket no se pudo abrir.') from None
     # Una foto de solo barras puede medir 350 x 140: no exigir la
     # resolucion minima de un ticket fotografiado completo.
     if min(foto.size) < 90 or max(foto.size) < 260:
         raise FotoTicketError(
-            'Acercate al codigo de barras y enfocalo para que ocupe la foto.')
+            'Acércate al código de barras o a la palabra FOLIO y su número para que ocupen la foto.')
 
     error_lector = None
     try:
@@ -770,6 +838,9 @@ def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vis
     folio_ocr = _folio_ocr_bajo_barras(foto)
     if folio_ocr:
         return {'folio': folio_ocr}
+    folio_impreso = _folio_ocr_impreso(foto)
+    if folio_impreso:
+        return {'folio': folio_impreso, 'lectura': 'folio_impreso'}
     if vision:
         # Vision works in production. At submission a non-corroborated
         # candidate requires a second matching visual reading.
@@ -785,7 +856,7 @@ def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vis
         raise error_lector
     raise FotoTicketError(
         'No se pudo decodificar el codigo de barras ni confirmar el numero impreso. '
-        'Enfoca las barras y los diez digitos de abajo.')
+        'Enfoca todas las barras o la palabra FOLIO y todos los dígitos que aparecen junto a ella.')
 
 
 
