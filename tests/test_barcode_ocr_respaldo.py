@@ -1,13 +1,14 @@
 """Regresiones OCR del portal; no abre Polaris ni timbra."""
 import base64
 import io
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image, ImageDraw
 from arybot.ticket_foto import (
-    FotoTicketError, analizar_codigo_barras_foto, _folio_ocr_bajo_barras,
-    _zona_numero_bajo_barras,
+    FotoTicketError, analizar_codigo_barras_foto, _folio_impreso_en_zona,
+    _folio_ocr_bajo_barras, _zona_numero_bajo_barras,
 )
 
 
@@ -75,6 +76,19 @@ def test_numero_bajo_barras_sigue_siendo_respaldo():
          patch('arybot.ticket_foto._folio_ocr_impreso', return_value=None), \
          patch('arybot.ticket_foto._folio_ocr_bajo_barras', return_value='0000123456'):
         assert analizar_codigo_barras_foto(contenido()) == {'folio': '0000123456'}
+
+
+def test_zona_folio_lee_numero_junto_a_la_etiqueta():
+    imagen = Image.new('RGB', (920, 460), 'white')
+    ocr = Mock()
+    ocr.Output = SimpleNamespace(DICT='dict')
+    ocr.image_to_data.return_value = {
+        'text': ['FOLIO'], 'left': [42], 'top': [170],
+        'width': [200], 'height': [54],
+    }
+    ocr.image_to_string.return_value = '0000123456'
+    with patch('arybot.ticket_foto._detectar_papel_por_luz', return_value=None):
+        assert _folio_impreso_en_zona(imagen, ocr) == '0000123456'
 
 
 def test_portal_prefiere_barcode_y_rechaza_ambiguedad():
