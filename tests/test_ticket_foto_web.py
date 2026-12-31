@@ -666,6 +666,7 @@ def test_production_requires_corroboration_but_accepts_verified_vision():
     from arybot.portal_modelo import validar_entrada, EntradaPortalError
     identidad = SimpleNamespace(rfc="SEP1312171X9", razon_social="EMPRESA", calle="", idcif="")
     body = _cuerpo_final()
+    body['estacion'] = 'ARY IV'
     body["modo_ticket"] = "codigo_barras"
     with patch("arybot.portal_modelo.leer_constancia_pdf_base64", return_value=identidad):
         with patch("arybot.portal_modelo.analizar_codigo_barras_foto",
@@ -700,6 +701,7 @@ def test_portal_admite_doble_lectura_y_no_folio_editado():
     from arybot.portal_modelo import validar_entrada, EntradaPortalError
     identidad = SimpleNamespace(rfc="SEP1312171X9", razon_social="EMPRESA", calle="", idcif="")
     body = _cuerpo_final()
+    body['estacion'] = 'ARY IV'
     body["modo_ticket"] = "codigo_barras"
     with patch("arybot.portal_modelo.leer_constancia_pdf_base64", return_value=identidad), \
          patch("arybot.portal_modelo.analizar_codigo_barras_foto", return_value={

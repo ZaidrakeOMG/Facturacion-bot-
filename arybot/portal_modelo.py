@@ -9,7 +9,8 @@ from .constancia_fiscal import leer_constancia_pdf_base64, ConstanciaError
 from .cliente_facturacion import (CODIGO_SIN_REGIMEN, MENSAJE_SIN_REGIMEN,
                                  CODIGO_NO_REGISTRADO, MENSAJE_NO_REGISTRADO)
 from .parser import STATIONS, USO_CFDI, Solicitud, fecha_facturable_portal
-from .ticket_foto import analizar_ticket_foto, analizar_codigo_barras_foto, FotoTicketError
+from .ticket_foto import (analizar_ticket_foto, analizar_codigo_barras_foto,
+                          FotoTicketError, ERROR_SOLO_BARRAS)
 from .cola_modelo import datos_alta, factura_datos, tracking
 from .asistencia_whatsapp import datos_asistencia
 
@@ -31,6 +32,29 @@ def texto(body, key, *, max_len=254, opcional=False):
     if len(value) > max_len or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise EntradaPortalError('Revisa el campo ' + key + ': tiene caracteres o una longitud no permitidos.')
     return value.strip()
+
+
+def leer_foto_portal(foto, estacion, modo, *, vision=False, envio=False):
+    """La misma regla rige la prelectura y la nueva lectura al enviar."""
+    if not isinstance(estacion, str) or estacion not in STATIONS:
+        raise FotoTicketError('Selecciona la estación antes de subir la foto.')
+    solo_barras = estacion != 'ARY IV'
+    if modo == 'ticket_completo':
+        resultado = analizar_ticket_foto(foto, solo_barras=solo_barras)
+    elif modo != 'codigo_barras':
+        raise FotoTicketError('Modo de lectura de ticket no permitido.')
+    elif solo_barras:
+        resultado = analizar_codigo_barras_foto(foto, solo_barras=True)
+    elif vision:
+        resultado = analizar_codigo_barras_foto(foto, vision=True, confirmar_vision=envio)
+    else:
+        resultado = analizar_codigo_barras_foto(foto)
+    if solo_barras and resultado.get('lectura'):
+        raise FotoTicketError(ERROR_SOLO_BARRAS)
+    if resultado.get('lectura') == 'groq_no_verificada':
+        raise FotoTicketError('La segunda lectura del folio no se pudo confirmar. '
+                              'Vuelve a fotografiar el ticket de frente.')
+    return resultado
 
 
 def validar_entrada(body, *, vision=False):
@@ -122,20 +146,8 @@ def validar_entrada(body, *, vision=False):
             if modo_ticket not in ('ticket_completo', 'codigo_barras'):
                 raise EntradaPortalError('Modo de lectura de ticket no permitido.')
             try:
-                if modo_ticket == 'codigo_barras':
-                    if vision:
-                        lectura = analizar_codigo_barras_foto(
-                            body.get('foto_ticket'), vision=True, confirmar_vision=True)
-                        if lectura.get('lectura') == 'groq_no_verificada':
-                            raise FotoTicketError(
-                                'La segunda lectura del folio no coincidió o no respondió. '
-                                'Continúa con facturación para verificarlo antes de emitir el CFDI.')
-                        ticket_verificado = lectura['folio']
-                    else:
-                        ticket_verificado = analizar_codigo_barras_foto(
-                            body.get('foto_ticket'))['folio']
-                else:
-                    ticket_verificado = analizar_ticket_foto(body.get('foto_ticket'))['folio']
+                ticket_verificado = leer_foto_portal(
+                    body.get('foto_ticket'), station, modo_ticket, vision=vision, envio=True)['folio']
             except FotoTicketError as exc:
                 raise EntradaPortalError(str(exc)) from exc
             if ticket_verificado != texto(body, 'ticket', max_len=20):

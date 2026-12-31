@@ -93,12 +93,16 @@ class FolioImpresoTests(TestCase):
 
     def test_envio_revalida_la_foto_y_rechaza_folio_editado(self):
         self.ocr.side_effect=['FOLIO '+FOLIO]*6
-        body=dict(tipo='FACTURA',estacion='ARY I',rfc='AAA010101AAA',rfc_confirmacion='AAA010101AAA',
+        body=dict(tipo='FACTURA',estacion='ARY IV',rfc='AAA010101AAA',rfc_confirmacion='AAA010101AAA',
                   correo='prueba@example.com',correo_confirmacion='prueba@example.com',confirmado=True,
                   ticket=FOLIO,fecha_ticket=date.today().isoformat(),forma_pago='EFECTIVO',uso_cfdi='G03',
                   foto_ticket=self.foto,modo_ticket='codigo_barras')
         kind,sol,_=validar_entrada(body)
         self.assertEqual((kind,sol.ticket),('FACTURA',FOLIO))
+        body['estacion']='ARY I'
+        with self.assertRaisesRegex(EntradaPortalError,'requiere el código'):
+            validar_entrada(body)
+        body['estacion']='ARY IV'
         body['ticket']='0008430578'
         with self.assertRaisesRegex(EntradaPortalError,'no coincide'):
             validar_entrada(body)

@@ -149,6 +149,29 @@ class ColaAstro(TestCase):
         self.assertEqual(self.http('/solicitudes',alta('B'),1)['referencia'],recibos[1]['referencia'])
         self.assertFalse(self.q.ejecutar_una())
 
+    def test_lectura_sin_barras_exclusiva_de_ary_iv(self):
+        from arybot.parser import STATIONS
+        ruta = '/validar-ticket'
+        foto = dict(modo_ticket='codigo_barras', foto_ticket='DEMO')
+        resultado = {'folio': '0001234567', 'lectura': 'folio_impreso'}
+        with patch('arybot.portal_modelo.analizar_codigo_barras_foto',
+                   return_value=resultado) as leer:
+            self.http(ruta, foto, code=400)
+            self.http(ruta, dict(foto, estacion='ARY IV X'), code=400)
+            leer.assert_not_called()
+            self.assertEqual(self.http(ruta, dict(foto, estacion='ARY IV')), resultado)
+            for estacion in STATIONS:
+                if estacion == 'ARY IV':
+                    continue
+                self.http(ruta, dict(foto, estacion=estacion), code=400)
+                leer.assert_called_with('DEMO', solo_barras=True)
+            leer.return_value = {'folio': '0001234567'}
+            self.assertEqual(self.http(ruta, dict(foto, estacion='ARY VI')), leer.return_value)
+        with patch('arybot.portal_modelo.analizar_ticket_foto', return_value=resultado) as viejo:
+            self.http(ruta, dict(foto, estacion='ARY VI', modo_ticket='ticket_completo'), code=400)
+            viejo.assert_called_once_with('DEMO', solo_barras=True)
+        self.bot.invoice.assert_not_called()
+
     def test_factura_grande_con_pdf_y_foto_llega_al_mismo_receptor(self):
         payload=dict(tipo='FACTURA',estacion='ARY IV',ticket='12345678',fecha_ticket=date.today().isoformat(),
                      forma_pago='EFECTIVO',uso_cfdi='G03',correo='demo@example.com',

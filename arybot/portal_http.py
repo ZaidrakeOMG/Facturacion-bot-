@@ -20,8 +20,8 @@ import time
 from urllib.parse import urlsplit
 from .cola_modelo import SolicitudDuplicada
 from .dispositivo_origen import clasificar, datos_equivalentes
-from .portal_modelo import validar_entrada, catalogos, estado_publico, EntradaPortalError
-from .ticket_foto import analizar_ticket_foto, analizar_codigo_barras_foto, FotoTicketError
+from .portal_modelo import validar_entrada, catalogos, estado_publico, EntradaPortalError, leer_foto_portal
+from .ticket_foto import FotoTicketError
 from .ticket_vision import piloto_habilitado
 from .asistencia_whatsapp import perfil_local_facturacion
 
@@ -270,23 +270,16 @@ class PortalWSGI:
             raise HttpError(429, 'Hay demasiadas consultas de esta sesión. Espera un momento y vuelve a intentar.')
         body = self._body(environ)
         if path == PREFIX + '/validar-ticket':
-            if set(body) not in ({'foto_ticket'}, {'foto_ticket', 'modo_ticket'}):
-                raise HttpError(400, 'Envía solamente la foto y su modo de lectura.')
+            if 'foto_ticket' not in body or set(body) - {'foto_ticket', 'modo_ticket', 'estacion'}:
+                raise HttpError(400, 'Envía la foto, la estación y el modo de lectura.')
             modo_ticket = body.get('modo_ticket', 'ticket_completo')
             if modo_ticket not in ('ticket_completo', 'codigo_barras'):
                 raise HttpError(400, 'Modo de lectura de ticket no permitido.')
             if not self.limits.aceptar(('ocr', session['sid']), 12, 600):
                 raise HttpError(429, 'Se alcanzó el límite de lectura de fotos. Intenta más tarde.')
             try:
-                if modo_ticket == 'codigo_barras':
-                    self.cola.log('LECTOR vision-r6 | Groq: ' +
-                                  ('ACTIVO' if piloto_habilitado() else 'INACTIVO'))
-                    if piloto_habilitado():
-                        resultado = analizar_codigo_barras_foto(body['foto_ticket'], vision=True)
-                    else:
-                        resultado = analizar_codigo_barras_foto(body['foto_ticket'])
-                else:
-                    resultado = analizar_ticket_foto(body['foto_ticket'])
+                resultado = leer_foto_portal(body['foto_ticket'], body.get('estacion'),
+                                             modo_ticket, vision=piloto_habilitado())
             except FotoTicketError as exc:
                 raise HttpError(400, str(exc)) from exc
             return 200, resultado, 'application/json; charset=utf-8', headers

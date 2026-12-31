@@ -15,6 +15,10 @@ MAX_FOTO_BYTES = 3 * 1024 * 1024
 MAX_PIXELS = 16_000_000
 MIN_WIDTH = 650
 MIN_HEIGHT = 800
+ERROR_SOLO_BARRAS = (
+    'Esta estación requiere el código de barras. Toma una foto de frente con todas '
+    'las barras y espacio a ambos lados. Solo ARY IV admite tickets sin barras.'
+)
 
 
 class FotoTicketError(ValueError):
@@ -65,7 +69,10 @@ def _folios_codigo_barras(imagen, *, exigir_lector=False) -> list[str]:
     """
     from PIL import ImageOps
 
-    valores: list[str] = []
+    from .barras_code39 import leer_code39
+    # Contrastar la lectura por filas con los motores nativos. No admitir
+    # un número distinto sólo porque llegó primero.
+    valores = leer_code39(imagen)
 
     def agregar(valor: str) -> None:
         if re.fullmatch(r'[0-9]{6,20}', valor) and valor not in valores:
@@ -111,7 +118,7 @@ def _folios_codigo_barras(imagen, *, exigir_lector=False) -> list[str]:
                         expand=True, fillcolor=255)
                     variantes.append(ImageOps.expand(girada, border=32, fill=255))
 
-    lector_operativo = False
+    lector_operativo = bool(valores)
     try:
         import zxingcpp
         for fuente in variantes:
@@ -998,7 +1005,7 @@ def _confirmar_vision(imagen, candidato):
     return coincide
 
 
-def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vision=False) -> dict[str, str]:
+def analizar_codigo_barras_foto(foto_base64: str, *, solo_barras=False, vision=False, confirmar_vision=False) -> dict[str, str]:
     """Lee CODE39/CODE128, los números bajo las barras o el FOLIO impreso.
 
     Se conserva el modo codigo_barras del contrato web por compatibilidad.
@@ -1047,6 +1054,10 @@ def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vis
             'Se detectaron codigos distintos. Toma una foto de un solo codigo de barras.')
     if codigos:
         return {'folio': codigos[0]}
+    if solo_barras:
+        if error_lector is not None:
+            raise error_lector
+        raise FotoTicketError(ERROR_SOLO_BARRAS)
     # El FOLIO grande y etiquetado es la referencia principal cuando el
     # lector no pudo decodificar las barras. El texto pequeño bajo las barras
     # se imprime con menos contraste y puede repetir el mismo error de OCR.
@@ -1076,7 +1087,7 @@ def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vis
 
 
 
-def analizar_ticket_foto(foto_base64: str) -> dict[str, str]:
+def analizar_ticket_foto(foto_base64: str, *, solo_barras=False) -> dict[str, str]:
     """Extrae el folio como cadena y rechaza tickets ilegibles/reimpresiones."""
     if (not isinstance(foto_base64, str) or not foto_base64
             or len(foto_base64) > MAX_FOTO_BYTES * 4 // 3 + 16):
@@ -1173,6 +1184,8 @@ def analizar_ticket_foto(foto_base64: str) -> dict[str, str]:
                 'TOTAL y datos de la compra.')
         return {'folio': barras[0]}
 
+    if solo_barras:
+        raise FotoTicketError(ERROR_SOLO_BARRAS)
     # Sin codigo decodificable NO usar mayoria de 5/8 pasadas. Requerir
     # dos impresiones diferentes de exactamente el mismo folio: la linea
     # FOLIO y los numeros que aparecen debajo del codigo de barras.
