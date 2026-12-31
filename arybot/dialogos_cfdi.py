@@ -19,6 +19,13 @@ class ControlDialogo:
     habilitado: bool = True
 
 
+CODIGO_DATOS_TIMBRADO_RECHAZADOS = 'DATOS_TIMBRADO_RECHAZADOS'
+MENSAJE_DATOS_TIMBRADO_RECHAZADOS = (
+    'No se completó la facturación: Polaris solicitó actualizar los datos fiscales del receptor. '
+    'Verifica el RFC, código postal y régimen fiscal de tu constancia y contacta a ARY '
+    'para actualizar tu registro antes de volver a intentarlo.'
+)
+
 PROGRESOS = frozenset(('PROGRESO_CFDI', 'PROGRESO_ARCHIVOS', 'PROGRESO_CORREO'))
 ETAPAS = {
     'GENERANDOELCFDI': 'PROGRESO_CFDI',
@@ -52,6 +59,12 @@ def normalizar(texto: str) -> str:
     value = unicodedata.normalize('NFKD', texto or '')
     value = ''.join(c for c in value if not unicodedata.combining(c))
     return re.sub(r'[^A-Z0-9]', '', value.upper())
+
+
+def es_actualizacion_datos_timbrado(titulo: str) -> bool:
+    # Formulario VCL de corrección del PAC. Sus etiquetas pueden ser dibujadas
+    # por Polaris y no estar disponibles como controles de Windows.
+    return normalizar(titulo) == 'ACTUALIZACIONDEDATOSPARATIMBRADO'
 
 
 def es_campo(clase: str) -> bool:
@@ -94,6 +107,8 @@ def clasificar_dialogo(clase: str, titulo: str,
         return 'OTRA'
     items = tuple(controles)
     if es_confirmacion_correo_nuevo(items):
+        return 'AVISO'
+    if es_actualizacion_datos_timbrado(titulo):
         return 'AVISO'
     title = normalizar(titulo)
     captions = [title]

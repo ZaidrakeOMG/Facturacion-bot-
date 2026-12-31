@@ -15,6 +15,7 @@ from .cliente_facturacion import (ClienteSinRegimenError, ClienteNoRegistradoErr
                                  CODIGO_SIN_REGIMEN, CODIGO_NO_REGISTRADO)
 from .avisos_cliente import AvisosCliente
 from .polaris import ReceptorNoVerificadoError
+from .dialogos_cfdi import CODIGO_DATOS_TIMBRADO_RECHAZADOS
 
 class ColaOperaciones:
     def __init__(self,base,cfg,polaris,log,*,alertas=None,alta=None,db=None,on_event=None,store=None,avisos=None):
@@ -289,7 +290,7 @@ class ColaOperaciones:
         ctx=trabajo_actual.set('')
         job=None
         cerrar_sesion=False
-        cierre_duplicado=None
+        cierre_objetivo=None
         motivo_cierre=""
         secuencia=None
         try:
@@ -363,7 +364,7 @@ class ColaOperaciones:
                     try:diag.capturar(getattr(self.polaris,'etapa_alerta','COLA: error de operación'),exc,bot=self.polaris,
                                       contexto={'tipo':kind,'id_solicitud':ident,'origen':job.get('origen','')})
                     except Exception:pass
-                from .factura_final import FacturaYaProcesada
+                from .factura_final import FacturaYaProcesada, DatosTimbradoRechazados
                 if isinstance(exc, FacturaYaProcesada) and kind == 'FACTURA':
                     self.store.finish(ident,'YA_FACTURADO',result={'resultado':'YA_FACTURADO'},
                                       reason='El folio ya estaba procesado/facturado; no se volvió a timbrar.')
@@ -392,6 +393,28 @@ class ColaOperaciones:
                         self.log('SQL ARY_SISTEMA: evidencia no sincronizada; se conserva el registro local.')
                 step=getattr(self.polaris,'etapa_alerta','Operación de pantalla')
                 if not isinstance(step,str):step='Operación de pantalla'
+                if (kind=='FACTURA' and not safe and step.startswith('TIMBRADO:')
+                        and isinstance(exc, DatosTimbradoRechazados)):
+                    # Rechazo explícito que solicita corregir datos. No dejar
+                    # el trabajo activo ni esperar intervención para la cola.
+                    # Se mantiene el historial y Polaris decidirá si el folio
+                    # puede facturarse en un nuevo trámite iniciado por el cliente.
+                    cierre_objetivo=exc.objetivo
+                    cerrar_sesion=True
+                    motivo_cierre='RECHAZO DATOS TIMBRADO'
+                    self.store.finish(ident,'REVISION_CERRADA',reason=str(exc),
+                                      result={'codigo_cliente':CODIGO_DATOS_TIMBRADO_RECHAZADOS})
+                    self._notice(self.store.get(ident),'datos_timbrado_rechazados')
+                    self.log('Rechazo de datos fiscales: solicitud finalizada con error. '
+                             'Se cerrará Polaris sin guardar cambios ni reintentar.')
+                    if self.alertas:
+                        try:self.alertas.reportar('FACTURACION',step,exc,contexto={
+                            'origen':job['origen'],'id_solicitud':ident,'estacion':data.get('estacion',''),
+                            'rfc':data.get('rfc',''),'folio':data.get('ticket',''),'correo_cliente':job['correo']},
+                            modo_seguro=safe,bot=self.polaris)
+                        except Exception:self.log('No se pudo preparar la alerta interna; revise el historial.')
+                    self._changed(ident)
+                    return True
                 sin_regimen=(kind=='FACTURA' and isinstance(exc,ClienteSinRegimenError)
                              and step.startswith('FACTURACION:'))
                 no_registrado=(kind=='FACTURA' and isinstance(exc,ClienteNoRegistradoError)
@@ -411,7 +434,7 @@ class ColaOperaciones:
                         objetivo=None
                         self.log('No se pudo identificar el aviso de RFC. Se comprobará el borrador.')
                     if isinstance(objetivo,tuple) and len(objetivo)==2:
-                        cierre_duplicado=objetivo
+                        cierre_objetivo=objetivo
                         cerrar_sesion=True
                         motivo_cierre='RFC DUPLICADO'
                         reason='RFC ya registrado en Polaris. Se omitió el alta sin guardar otro cliente.'
@@ -485,7 +508,7 @@ class ColaOperaciones:
             # Una excepción en los avisos, el diagnóstico o el propio
             # coordinador no debe dejar EJECUTANDO sin un consumidor.
             if not job:raise
-            cerrar_sesion=cierre_duplicado is not None
+            cerrar_sesion=cierre_objetivo is not None
             registro=self.store.get(job['id'])
             if registro and registro['estado']=='EJECUTANDO':
                 motivo='Error del coordinador. Resultado incierto. '+str(exc)
@@ -500,7 +523,7 @@ class ColaOperaciones:
             try:
                 if cerrar_sesion and self.polaris:
                     try:
-                        destino={'objetivo':cierre_duplicado} if cierre_duplicado else {}
+                        destino={'objetivo':cierre_objetivo} if cierre_objetivo else {}
                         if self.polaris.cerrar_polaris_tras_solicitud(motivo_cierre,**destino) is False:
                             raise ColaError('No se confirmó el cierre de Polaris.')
                         if job and job['tipo']=='ALTA' and self.alta is not None:

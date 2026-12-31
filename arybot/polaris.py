@@ -1422,11 +1422,11 @@ class PolarisBot:
         No reintenta la solicitud que acaba de finalizar/fallar.
         """
         if objetivo is not None:
-            # Un alta con aviso de RFC sólo permite cerrar la instancia del borrador.
+            # Un rechazo reconocido sólo permite cerrar la instancia validada.
             main,pid_esperado=objetivo
             login=None
             if not main or not pid_esperado or self._pid_window(main)!=pid_esperado:
-                raise PolarisError("Cambió la sesión del alta. No se cerró otra instancia de Polaris.")
+                raise PolarisError("Cambió la sesión de la solicitud. No se cerró otra instancia de Polaris.")
         else:
             main=self._find_title(self.pcfg.get("ventana_principal_regex",r".*Polaris Facturacion.*"))
             login=self._find_title(self.pcfg.get("ventana_login_regex",r".*Entrada al Sistema.*Polaris.*"))
@@ -1440,15 +1440,15 @@ class PolarisBot:
             raise PolarisError("No pude validar el proceso de Polaris para cerrarlo.")
 
         import psutil
-        proceso_alta=None
+        proceso_objetivo=None
         if objetivo is not None:
             # Mantener la identidad del proceso si Windows recicla el PID durante la espera.
             try:
-                proceso_alta=psutil.Process(pid)
+                proceso_objetivo=psutil.Process(pid)
             except psutil.NoSuchProcess:
                 return True
             if self._pid_window(main)!=pid:
-                raise PolarisError("La ventana del alta ya no pertenece al mismo proceso.")
+                raise PolarisError("La ventana de la solicitud ya no pertenece al mismo proceso.")
 
         self.log("SESION: cerrando Polaris al terminar solicitud"
                  +(f" ({motivo})" if motivo else "")+"...")
@@ -1473,9 +1473,9 @@ class PolarisBot:
 
         # Si quedó un modal/MDI impidiendo cerrar, terminar SOLO el PID validado.
         try:
-            if proceso_alta is not None and not proceso_alta.is_running():
+            if proceso_objetivo is not None and not proceso_objetivo.is_running():
                 return True
-            proc=proceso_alta if proceso_alta is not None else psutil.Process(pid)
+            proc=proceso_objetivo if proceso_objetivo is not None else psutil.Process(pid)
             name=(proc.name() or "").casefold()
             exe=""
             try:
@@ -2610,11 +2610,16 @@ class PolarisBot:
 
         El Aceptar de timbrado ya se pulsó antes de entrar; no se vuelve a intentar.
         """
-        from .factura_final import PantallaFinalFactura, FinalFacturaError, validar_correo
+        from .factura_final import (PantallaFinalFactura, FinalFacturaError,
+                                    DatosTimbradoRechazados, validar_correo)
         from .dialogos_cfdi import PROGRESOS
         final = PantallaFinalFactura(self)
         try:
             dlg = final._esperar_envio(main, inv)
+        except DatosTimbradoRechazados:
+            # Conservar el tipo y la instancia exacta para el cierre acotado
+            # del coordinador, después de registrar el resultado para el portal.
+            raise
         except FinalFacturaError as exc:
             self._screenshot_error("sin_dialogo_envio")
             raise PolarisError(str(exc)) from exc

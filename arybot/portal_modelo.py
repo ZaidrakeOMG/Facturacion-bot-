@@ -4,6 +4,7 @@ import re
 from .cliente_model import AltaCliente, CODIGO_RFC_DUPLICADO
 from .regimen_fiscal import opciones_regimen
 from .coincidencia_fiscal import CODIGO_VERIFICACION_FISCAL, MENSAJE_VERIFICACION_FISCAL
+from .dialogos_cfdi import CODIGO_DATOS_TIMBRADO_RECHAZADOS, MENSAJE_DATOS_TIMBRADO_RECHAZADOS
 from .constancia_fiscal import leer_constancia_pdf_base64, ConstanciaError
 from .cliente_facturacion import (CODIGO_SIN_REGIMEN, MENSAJE_SIN_REGIMEN,
                                  CODIGO_NO_REGISTRADO, MENSAJE_NO_REGISTRADO)
@@ -180,6 +181,7 @@ def estado_publico(job):
     sin_regimen = es_revision_cliente and codigo == CODIGO_SIN_REGIMEN
     no_registrado = es_revision_cliente and codigo == CODIGO_NO_REGISTRADO
     verificacion = es_revision_cliente and codigo == CODIGO_VERIFICACION_FISCAL
+    datos_rechazados = es_revision_cliente and codigo == CODIGO_DATOS_TIMBRADO_RECHAZADOS
     rfc_duplicado = job['tipo']=='ALTA' and state=='REVISION_REQUERIDA' and codigo==CODIGO_RFC_DUPLICADO
     messages = {
         'EN_COLA': 'Solicitud recibida. Se atenderá automáticamente cuando esté disponible el sistema.',
@@ -213,11 +215,13 @@ def estado_publico(job):
                     if no_atendida else MENSAJE_SIN_REGIMEN if sin_regimen else
                     MENSAJE_NO_REGISTRADO if no_registrado else
                     MENSAJE_VERIFICACION_FISCAL if verificacion else
+                    MENSAJE_DATOS_TIMBRADO_RECHAZADOS if datos_rechazados else
                     messages.get(state, 'Consulta el resultado con el área de facturación.')),
         'codigo_cliente': ('SOLICITUD_NO_ATENDIDA' if no_atendida else CODIGO_RFC_DUPLICADO if rfc_duplicado else
                            CODIGO_SIN_REGIMEN if sin_regimen else
                            CODIGO_NO_REGISTRADO if no_registrado else
-                           CODIGO_VERIFICACION_FISCAL if verificacion else ''),
+                           CODIGO_VERIFICACION_FISCAL if verificacion else
+                           CODIGO_DATOS_TIMBRADO_RECHAZADOS if datos_rechazados else ''),
     }
     asistencia = datos_asistencia(job)
     if asistencia:

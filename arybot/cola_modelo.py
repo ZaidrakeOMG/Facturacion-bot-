@@ -9,6 +9,7 @@ from .coincidencia_fiscal import MENSAJE_VERIFICACION_FISCAL
 from .cliente_facturacion import (MENSAJE_SIN_REGIMEN, ACCION_SIN_REGIMEN,
                                  MENSAJE_NO_REGISTRADO, ACCION_NO_REGISTRADO)
 from .factura_final import validar_correo
+from .dialogos_cfdi import MENSAJE_DATOS_TIMBRADO_RECHAZADOS
 
 VERSION = '3.4.0'
 HEADER_AVISO = 'X-ARY-Aviso-Cliente'
@@ -206,6 +207,8 @@ def texto_cliente(job, event, opts, *, eta=None, reason=''):
         lines += [MENSAJE_NO_REGISTRADO, ACCION_NO_REGISTRADO]
     elif event == 'verificacion_fiscal' and job['tipo']=='FACTURA':
         lines += [MENSAJE_VERIFICACION_FISCAL]
+    elif event == 'datos_timbrado_rechazados' and job['tipo']=='FACTURA':
+        lines += [MENSAJE_DATOS_TIMBRADO_RECHAZADOS]
     elif event == 'faltantes':
         lines += ['Para continuar con su solicitud necesitamos corregir o completar estos datos:', reason,
                   'Envíe una nueva solicitud completa con todos los campos. No se inició la operación en Polaris.']

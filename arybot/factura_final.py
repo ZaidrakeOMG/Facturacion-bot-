@@ -14,11 +14,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .dialogos_cfdi import (ControlDialogo, PROGRESOS, clasificar_dialogo,
-                            es_candidato, es_campo, es_confirmacion_correo_nuevo)
+                            es_candidato, es_campo, es_confirmacion_correo_nuevo,
+                            es_actualizacion_datos_timbrado, MENSAJE_DATOS_TIMBRADO_RECHAZADOS)
 
 
 class FinalFacturaError(RuntimeError):
     pass
+
+class DatosTimbradoRechazados(FinalFacturaError):
+    """El PAC pidió corregir datos tras Aceptar; abandonar sólo esta instancia."""
+
+    def __init__(self, objetivo):
+        super().__init__(MENSAJE_DATOS_TIMBRADO_RECHAZADOS)
+        self.objetivo = objetivo
+
 
 class FacturaYaProcesada(FinalFacturaError):
     """Resultado terminal: el folio ya fue procesado; no se vuelve a timbrar."""
@@ -279,7 +288,21 @@ class PantallaFinalFactura:
             windows = self._dialogos(main, {main, inv, dlg})
             # Un error simultáneo no se oculta detrás de una barra de progreso
             # ni de un diálogo de envío que ya exista.
-            if any(state == 'AVISO' for _, state in windows):
+            avisos = [h for h, state in windows if state == 'AVISO']
+            if avisos:
+                # La ventana de actualización del PAC exige intervención para
+                # continuar. Abandonar este intento sin pulsar Guardar Cambios
+                # ni aceptar otra vez. Las dudas sobre actividad/envío siguen
+                # el camino de revisión, no se autoriza terminar otro proceso.
+                if len(avisos) == 1 and not dlg and not any(state in PROGRESOS for _, state in windows):
+                    h = avisos[0]
+                    pid = self.b._pid(main)
+                    if (pid and self.b._window_exists_visible(h)
+                            and self.b._same_polaris_process(main, h)
+                            and self.win.IsWindowEnabled(h)
+                            and es_actualizacion_datos_timbrado(self.win.GetWindowText(h) or '')):
+                        self._registrar_espera('TIMBRADO', 'DATOS_TIMBRADO_RECHAZADOS')
+                        raise DatosTimbradoRechazados((main, pid))
                 self._registrar_espera('TIMBRADO', 'AVISO')
                 raise FinalFacturaError('Polaris mostró una advertencia o confirmación que requiere revisión '
                     'después de Aceptar. No se respondió ni se reintentó. '
