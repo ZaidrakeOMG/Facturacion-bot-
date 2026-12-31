@@ -742,6 +742,7 @@ def _folio_ocr_impreso(imagen) -> str | None:
 
     gris = ImageOps.grayscale(imagen)
     gris.thumbnail((2000, 2000), Image.Resampling.LANCZOS)
+    original = gris
     if max(gris.size) < 1000:
         gris = gris.resize((gris.width * 2, gris.height * 2), Image.Resampling.LANCZOS)
     contraste = ImageOps.autocontrast(gris).filter(ImageFilter.SHARPEN)
@@ -751,33 +752,57 @@ def _folio_ocr_impreso(imagen) -> str | None:
         (contraste.point(lambda v: 0 if v < 155 else 255), 6),
     )
     votos = Counter()
-    for fuente, modo in variantes:
+    mapa = None
+    hay_banco = False
+    for i, (fuente, modo) in enumerate(variantes):
         try:
             # FOLIO y los dígitos son legibles con el paquete inglés de
             # Tesseract, que también se usa para leer debajo de las barras.
-            texto = pytesseract.image_to_string(
-                fuente, lang='eng', config=f'--psm {modo}', timeout=5)
+            if (i == 0 and min(original.size) >= 320 and max(original.size) >= 650
+                    and hasattr(pytesseract, 'image_to_data')):
+                # Una misma pasada da el texto y las coordenadas en la foto.
+                mapa = pytesseract.image_to_data(original, lang='eng', config='--psm 6',
+                                                  output_type=pytesseract.Output.DICT, timeout=5)
+                lineas = {}
+                for j, palabra in enumerate(mapa['text']):
+                    if str(palabra).strip():
+                        clave = tuple(mapa[k][j] for k in ('block_num', 'par_num', 'line_num'))
+                        lineas.setdefault(clave, []).append(str(palabra))
+                texto = '\n'.join(' '.join(fila) for fila in lineas.values())
+            else:
+                texto = pytesseract.image_to_string(
+                    fuente, lang='eng', config=f'--psm {modo}', timeout=5)
         except Exception as exc:
             log.debug('OCR de folio impreso: %s', type(exc).__name__)
             continue
         if _es_reimpresion(texto):
             raise FotoTicketError('Este ticket indica REIMPRESIÓN. Envía el ticket original.')
+        normal = _normalizar(texto)
+        if len(re.findall(r'\bF[O0]L[I1][O0]\b', normal)) > 1:
+            raise FotoTicketError('Se detectaron varios folios. Toma una foto de un solo ticket.')
+        if re.search(r'\b(?:BANORTE|BBVA|SANTANDER|BANAMEX|ARQC|VOUCHER|AID|MASTERCARD)\b'
+                     r'|COPIA\s+CLIENTE|NUMERO\s+DE\s+TARJETA', normal):
+            hay_banco = True
         votos.update(_folios_impresos_estrictos(texto))
     if len(votos) > 1:
         raise FotoTicketError('Se leyeron folios distintos. Toma otra foto de un solo ticket, enfocando FOLIO.')
-    if len(votos) == 1 and max(votos.values()) >= 2:
+    if not hay_banco and len(votos) == 1 and max(votos.values()) >= 2:
         return next(iter(votos))
     # La impresión por puntos puede romper cada cifra en pequeños trazos.
     from .ocr_folio_matricial import (leer_folio_matricial, FolioMatricialAmbiguo,
                                       ReimpresionMatricial)
     try:
-        candidato = leer_folio_matricial(imagen, pytesseract, _es_reimpresion)
+        candidato = leer_folio_matricial(imagen, pytesseract, _es_reimpresion,
+                                           mapa=mapa, hay_banco=hay_banco)
     except ReimpresionMatricial:
         raise FotoTicketError('Este ticket indica REIMPRESIÓN. Envía el ticket original.') from None
     except FolioMatricialAmbiguo:
         raise FotoTicketError('No se confirmó el folio. Toma otra foto nítida de FOLIO.') from None
     if candidato and votos and candidato not in votos:
         raise FotoTicketError('Se leyeron folios distintos. Toma otra foto de un solo ticket, enfocando FOLIO.')
+    if hay_banco and not candidato:
+        raise FotoTicketError('No se confirmó el folio del ticket de combustible. '
+                              'Fotografía sólo el ticket de la estación, sin el comprobante bancario.')
     return candidato
 
 
