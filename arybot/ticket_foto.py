@@ -667,8 +667,12 @@ def _zona_numero_bajo_barras(imagen):
     altura = b - a
     if any(z != (a, b) and z[1] - z[0] >= altura * 0.6 for z in bandas):
         return None
-    arriba = min(h, b + max(2, round(altura * 0.02)))
-    abajo = min(h, b + max(42, round(altura * 0.48), round(h * 0.12)))
+    # El número legible queda pegado al borde inferior de las barras. Antes
+    # empezábamos después de la banda completa y terminábamos leyendo el
+    # teléfono de WhatsApp que aparece más abajo en algunos tickets. Incluye
+    # el último tramo de las barras y sólo la franja inmediata inferior.
+    arriba = max(0, a + round(altura * 0.82))
+    abajo = min(h, b + max(18, round(altura * 0.18), round(h * 0.02)))
     if abajo - arriba < 10:
         return None
     xs = [x for x in range(w) if pix[x, (a + b) // 2] < 110]
@@ -746,6 +750,130 @@ def _folios_impresos_estrictos(texto: str) -> set[str]:
     return folios
 
 
+def _folio_impreso_en_zona(imagen, pytesseract) -> str | None:
+    """Lee los dígitos inmediatamente a la derecha de FOLIO.
+
+    En tickets matriciales Tesseract puede devolver nueve dígitos, perder
+    ceros iniciales o confundirlos con 9 cuando analiza toda la fotografía.
+    Primero localizamos el rótulo en una zona pequeña del papel y después
+    leemos sólo el recorte numérico con escala y whitelist de dígitos. Así no
+    puede convertir el teléfono de WhatsApp, un importe o un folio fiscal en
+    el folio del ticket.
+    """
+    if not hasattr(pytesseract, 'image_to_data'):
+        return None
+    try:
+        # La detección del papel reduce el fondo y hace que image_to_data
+        # termine dentro del límite incluso en fotos de 1200 x 1600.
+        papel = _detectar_papel_por_luz(imagen)
+        if papel:
+            x0, y0, x1, y1 = papel
+            base = imagen.crop((x0, y0, x1,
+                                min(y1, y0 + round((y1 - y0) * .62))))
+            offset_x, offset_y = x0, y0
+        else:
+            base = imagen.crop((0, 0, imagen.width,
+                                round(imagen.height * .62)))
+            offset_x = offset_y = 0
+        if base.width < 240 or base.height < 180:
+            return None
+        mapa = pytesseract.image_to_data(
+            base, lang='eng', config='--psm 6',
+            output_type=pytesseract.Output.DICT, timeout=5)
+    except Exception:
+        return None
+
+    etiquetas = []
+    for i, palabra in enumerate(mapa.get('text', [])):
+        limpio = _normalizar(str(palabra).strip())
+        if not re.fullmatch(r'F[O0U]L[I1][O0GQ]', limpio):
+            continue
+        try:
+            x = offset_x + int(mapa['left'][i])
+            y = offset_y + int(mapa['top'][i])
+            w = int(mapa['width'][i])
+            h = int(mapa['height'][i])
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+        if w >= 35 and h >= 15:
+            etiquetas.append((x, y, w, h))
+    if not etiquetas:
+        return None
+    if len(etiquetas) > 1:
+        raise FotoTicketError('Se detectaron varios folios. Toma una foto de un solo ticket.')
+
+    texto_mapa = ' '.join(str(palabra) for palabra in mapa.get('text', [])
+                          if str(palabra).strip())
+    if _es_reimpresion(texto_mapa):
+        raise FotoTicketError('Este ticket indica REIMPRESIÓN. Envía el ticket original.')
+    if re.search(r'\b(?:BANORTE|BBVA|SANTANDER|BANAMEX|ARQC|VOUCHER|AID|MASTERCARD)\b'
+                 r'|COPIA\s+CLIENTE|NUMERO\s+DE\s+TARJETA',
+                 _normalizar(texto_mapa)):
+        # Deja que la pasada completa confirme el comprobante bancario. No
+        # aceptamos un folio aislado cuando la foto mezcla ambos recibos.
+        return None
+
+    x, y, w, h = etiquetas[0]
+    # El número comienza apenas después de FOLIO. El margen superior e
+    # inferior admite la inclinación del papel sin incluir DIGITO VERIFICADOR.
+    cajas = (
+        (x + round(w * 1.00), y - round(h * .10),
+         x + round(w * 4.15), y + round(h * 1.40)),
+        (x + round(w * 1.05), y - round(h * .04),
+         x + round(w * 4.00), y + round(h * 1.32)),
+    )
+    lecturas = []
+    votos = Counter()
+    from PIL import Image, ImageOps, ImageFilter
+    for caja in reversed(cajas):
+        izquierda, arriba, derecha, abajo = caja
+        recorte = imagen.crop((max(0, izquierda), max(0, arriba),
+                               min(imagen.width, derecha), min(imagen.height, abajo)))
+        if recorte.width < 120 or recorte.height < 25:
+            continue
+        for escala in (4, 3, 2):
+            ampliada = recorte.resize(
+                (recorte.width * escala, recorte.height * escala),
+                Image.Resampling.LANCZOS)
+            fuentes = (
+                ImageOps.autocontrast(ImageOps.grayscale(ampliada)).filter(ImageFilter.SHARPEN),
+                ImageOps.autocontrast(ImageOps.grayscale(ampliada)),
+            )
+            for fuente in fuentes:
+                for psm in (6, 7):
+                    try:
+                        texto = pytesseract.image_to_string(
+                            fuente, lang='eng',
+                            config=f'--psm {psm} -c tessedit_char_whitelist=0123456789',
+                            timeout=4)
+                    except Exception:
+                        continue
+                    valor = re.sub(r'[^0-9]', '', texto)
+                    if re.fullmatch(r'[0-9]{6,20}', valor):
+                        lecturas.append(valor)
+                        votos[valor] += 1
+                        # Dos modos de segmentación coincidentes en el recorte
+                        # del rótulo dan una confirmación rápida y evitan que
+                        # el flujo espere las demás variantes de Tesseract.
+                        if len(valor) == 10 and votos[valor] >= 2:
+                            return valor
+    if not lecturas:
+        return None
+
+    # Variantes que pierden ceros suelen conservar el sufijo real. Dentro del
+    # grupo dominante elegimos la lectura más larga y con más ceros iniciales.
+    grupos = {}
+    for valor, cuenta in votos.items():
+        grupos.setdefault(valor[-7:], []).append((valor, cuenta))
+    grupo = max(grupos.values(), key=lambda filas: sum(cuenta for _, cuenta in filas))
+    valor, _ = max(
+        grupo,
+        key=lambda fila: (len(fila[0]), len(fila[0]) - len(fila[0].lstrip('0')),
+                          fila[1]),
+    )
+    return valor
+
+
 def _folio_ocr_impreso(imagen) -> str | None:
     """Respaldo local para tickets sin barras: dos lecturas concordantes
     del folio etiquetado, sin ninguna lectura numérica contradictoria.
@@ -761,6 +889,13 @@ def _folio_ocr_impreso(imagen) -> str | None:
         pytesseract.pytesseract.tesseract_cmd = exe
     except (ImportError, OSError):
         return None
+
+    # La etiqueta grande es la lectura principal. Resolverla antes de las
+    # pasadas OCR de la foto completa evita que el texto de WhatsApp, importes
+    # y fechas compitan con el folio del ticket.
+    localizado = _folio_impreso_en_zona(imagen, pytesseract)
+    if localizado:
+        return localizado
 
     gris = ImageOps.grayscale(imagen)
     gris.thumbnail((2000, 2000), Image.Resampling.LANCZOS)
