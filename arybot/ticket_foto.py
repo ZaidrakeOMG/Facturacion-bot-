@@ -89,6 +89,28 @@ def _folios_codigo_barras(imagen, *, exigir_lector=False) -> list[str]:
     if max(gris.size) <= 1800:
         variantes.append(ImageOps.expand(contraste, border=max(24, round(gris.width * .07)), fill=255))
 
+    # En una foto tomada de lado, el fondo y la perspectiva de la mesa
+    # pueden impedir que el lector encuentre las barras en la imagen completa.
+    # Recortar el papel conserva más resolución horizontal y evita que el
+    # código compita con objetos que estén alrededor del ticket.
+    try:
+        papel = _detectar_papel_por_luz(imagen)
+    except Exception:
+        papel = None
+    if papel:
+        px0, py0, px1, py1 = papel
+        if px1 - px0 >= 120 and py1 - py0 >= 180:
+            tira = imagen.crop(papel)
+            tira_gris = ImageOps.grayscale(tira)
+            tira_contraste = ImageOps.autocontrast(tira_gris)
+            variantes.extend((tira, tira_gris, tira_contraste))
+            if max(tira_contraste.size) <= 2200:
+                for angulo in (-4, 4):
+                    girada = tira_contraste.rotate(
+                        angulo, resample=Image.Resampling.BICUBIC,
+                        expand=True, fillcolor=255)
+                    variantes.append(ImageOps.expand(girada, border=32, fill=255))
+
     lector_operativo = False
     try:
         import zxingcpp
@@ -890,12 +912,16 @@ def analizar_codigo_barras_foto(foto_base64: str, *, vision=False, confirmar_vis
             'Se detectaron codigos distintos. Toma una foto de un solo codigo de barras.')
     if codigos:
         return {'folio': codigos[0]}
-    folio_ocr = _folio_ocr_bajo_barras(foto)
-    if folio_ocr:
-        return {'folio': folio_ocr}
+    # El FOLIO grande y etiquetado es la referencia principal cuando el
+    # lector no pudo decodificar las barras. El texto pequeño bajo las barras
+    # se imprime con menos contraste y puede repetir el mismo error de OCR.
+    # Se mantiene como respaldo para recortes que sólo contienen esa zona.
     folio_impreso = _folio_ocr_impreso(foto)
     if folio_impreso:
         return {'folio': folio_impreso, 'lectura': 'folio_impreso'}
+    folio_ocr = _folio_ocr_bajo_barras(foto)
+    if folio_ocr:
+        return {'folio': folio_ocr}
     if vision:
         # Vision works in production. At submission a non-corroborated
         # candidate requires a second matching visual reading.
