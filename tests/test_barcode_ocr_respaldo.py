@@ -60,6 +60,23 @@ def test_portal_usa_ocr_si_motor_no_disponible():
         assert analizar_codigo_barras_foto(contenido()) == {'folio': '0000123456'}
 
 
+def test_folio_impreso_gana_a_ocr_pequeno_bajo_barras():
+    """Una lectura grande y etiquetada evita errores del texto pequeño."""
+    with patch('arybot.ticket_foto._folios_codigo_barras', return_value=[]), \
+         patch('arybot.ticket_foto._folio_ocr_impreso', return_value='0000123456'), \
+         patch('arybot.ticket_foto._folio_ocr_bajo_barras', return_value='0000123458') as bajo:
+        assert analizar_codigo_barras_foto(contenido()) == {
+            'folio': '0000123456', 'lectura': 'folio_impreso'}
+    bajo.assert_not_called()
+
+
+def test_numero_bajo_barras_sigue_siendo_respaldo():
+    with patch('arybot.ticket_foto._folios_codigo_barras', return_value=[]), \
+         patch('arybot.ticket_foto._folio_ocr_impreso', return_value=None), \
+         patch('arybot.ticket_foto._folio_ocr_bajo_barras', return_value='0000123456'):
+        assert analizar_codigo_barras_foto(contenido()) == {'folio': '0000123456'}
+
+
 def test_portal_prefiere_barcode_y_rechaza_ambiguedad():
     with patch('arybot.ticket_foto._folios_codigo_barras', return_value=['0000123456']), \
          patch('arybot.ticket_foto._folio_ocr_bajo_barras') as ocr:
