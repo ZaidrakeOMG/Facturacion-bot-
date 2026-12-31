@@ -156,9 +156,10 @@ class ColaAstro(TestCase):
         resultado = {'folio': '0001234567', 'lectura': 'folio_impreso'}
         with patch('arybot.portal_modelo.analizar_codigo_barras_foto',
                    return_value=resultado) as leer:
-            self.http(ruta, foto, code=400)
             self.http(ruta, dict(foto, estacion='ARY IV X'), code=400)
             leer.assert_not_called()
+            self.http(ruta, foto, code=400)
+            leer.assert_called_once_with('DEMO', solo_barras=True)
             self.assertEqual(self.http(ruta, dict(foto, estacion='ARY IV')), resultado)
             for estacion in STATIONS:
                 if estacion == 'ARY IV':
@@ -170,6 +171,17 @@ class ColaAstro(TestCase):
         with patch('arybot.portal_modelo.analizar_ticket_foto', return_value=resultado) as viejo:
             self.http(ruta, dict(foto, estacion='ARY VI', modo_ticket='ticket_completo'), code=400)
             viejo.assert_called_once_with('DEMO', solo_barras=True)
+        self.bot.invoice.assert_not_called()
+
+    def test_pagina_anterior_acepta_solo_barras_sin_estacion_en_prelectura(self):
+        foto = dict(modo_ticket='codigo_barras', foto_ticket='DEMO')
+        with patch('arybot.portal_modelo.analizar_codigo_barras_foto',
+                   return_value={'folio': '0001234567'}) as leer:
+            self.assertEqual(self.http('/validar-ticket', foto), leer.return_value)
+            leer.assert_called_once_with('DEMO', solo_barras=True)
+            self.http('/validar-ticket', dict(foto, estacion=''), code=400)
+            self.http('/validar-ticket', dict(foto, modo_ticket='ticket_completo'), code=400)
+            self.assertEqual(leer.call_count, 1)
         self.bot.invoice.assert_not_called()
 
     def test_factura_grande_con_pdf_y_foto_llega_al_mismo_receptor(self):

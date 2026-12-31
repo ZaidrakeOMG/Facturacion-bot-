@@ -36,7 +36,11 @@ def texto(body, key, *, max_len=254, opcional=False):
 
 def leer_foto_portal(foto, estacion, modo, *, vision=False, envio=False):
     """La misma regla rige la prelectura y la nueva lectura al enviar."""
-    if not isinstance(estacion, str) or estacion not in STATIONS:
+    # La página anterior solo enviaba foto y modo al consultar. En esa
+    # consulta se permite decodificar barras, sin inferir la estación.
+    # El envío siempre requiere la estación real y vuelve a leer la foto.
+    previa_anterior = estacion is None and not envio and modo == 'codigo_barras'
+    if not previa_anterior and (not isinstance(estacion, str) or estacion not in STATIONS):
         raise FotoTicketError('Selecciona la estación antes de subir la foto.')
     solo_barras = estacion != 'ARY IV'
     if modo == 'ticket_completo':
